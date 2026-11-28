@@ -1,7 +1,9 @@
 import * as React from "react"
 import * as SliderPrimitive from "@radix-ui/react-slider"
 
-const TIME_STEP = 0.01
+// Times snap to whole milliseconds so inputs never show float noise like 1.2300000000000002.
+const TIME_STEP = 0.001
+const TIME_STEPS_PER_SECOND = 1000
 const DEFAULT_MINIMUM_GAP = 0.05
 
 export type TimeRangeEndpoint = "start" | "end"
@@ -30,13 +32,20 @@ function clamp(value: number, minimum: number, maximum: number) {
   return Math.min(Math.max(value, minimum), maximum)
 }
 
-function roundToTimeStep(value: number) {
-  if (Math.abs(value) > Number.MAX_SAFE_INTEGER * TIME_STEP) return value
-  return Math.round(value / TIME_STEP) * TIME_STEP
+/** Rounds seconds to the nearest millisecond; dividing (not multiplying) keeps the result exact. */
+export function roundToTimeStep(value: number) {
+  if (Math.abs(value) > Number.MAX_SAFE_INTEGER / TIME_STEPS_PER_SECOND) return value
+  return Math.round(value * TIME_STEPS_PER_SECOND) / TIME_STEPS_PER_SECOND
+}
+
+function floorToTimeStep(value: number) {
+  if (Math.abs(value) > Number.MAX_SAFE_INTEGER / TIME_STEPS_PER_SECOND) return value
+  return Math.floor(value * TIME_STEPS_PER_SECOND) / TIME_STEPS_PER_SECOND
 }
 
 function normalizeTime(value: number, fallback: number, duration: number) {
   const finiteValue = Number.isFinite(value) ? value : fallback
+  // The end can stay at a raw duration like 0.7999999; inputs show it rounded.
   return clamp(roundToTimeStep(clamp(finiteValue, 0, duration)), 0, duration)
 }
 
@@ -54,10 +63,10 @@ function normalizeRange(
 
   if (end - start < minimumGap) {
     if (start + minimumGap <= duration) {
-      end = start + minimumGap
+      end = roundToTimeStep(start + minimumGap)
     } else {
       end = duration
-      start = duration - minimumGap
+      start = Math.max(0, floorToTimeStep(end - minimumGap))
     }
   }
 
@@ -106,8 +115,8 @@ export function TimeRangeControl({
   const [start, end] = normalizeRange(value, safeDuration, effectiveGap)
   const controlsDisabled = disabled || safeDuration === 0
   const sliderMaximum = Math.max(safeDuration, TIME_STEP)
-  const startMaximum = Math.max(0, end - effectiveGap)
-  const endMinimum = Math.min(safeDuration, start + effectiveGap)
+  const startMaximum = Math.max(0, roundToTimeStep(end - effectiveGap))
+  const endMinimum = Math.min(safeDuration, roundToTimeStep(start + effectiveGap))
 
   const updateEndpoint = React.useCallback(
     (candidate: number, endpoint: TimeRangeEndpoint) => {
@@ -169,7 +178,7 @@ export function TimeRangeControl({
           min={0}
           max={sliderMaximum}
           step={TIME_STEP}
-          minStepsBetweenThumbs={effectiveGap / TIME_STEP}
+          minStepsBetweenThumbs={Math.round(effectiveGap * TIME_STEPS_PER_SECOND)}
           value={[start, end]}
           onValueChange={handleSliderChange}
           disabled={controlsDisabled}
@@ -210,7 +219,7 @@ export function TimeRangeControl({
             min={0}
             max={startMaximum}
             step={TIME_STEP}
-            value={start}
+            value={roundToTimeStep(start)}
             onChange={(event) =>
               updateEndpoint(event.currentTarget.valueAsNumber, "start")
             }
@@ -234,7 +243,7 @@ export function TimeRangeControl({
             min={endMinimum}
             max={safeDuration}
             step={TIME_STEP}
-            value={end}
+            value={roundToTimeStep(end)}
             onChange={(event) =>
               updateEndpoint(event.currentTarget.valueAsNumber, "end")
             }

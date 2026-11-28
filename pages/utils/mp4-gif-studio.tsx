@@ -28,6 +28,7 @@ import {
 } from 'lucide-react'
 
 import CropOverlay from '@/components/media/CropOverlay'
+import { PlaybackSeekBar } from '@/components/media/PlaybackSeekBar'
 import ScreenRecorder from '@/components/media/ScreenRecorder'
 
 import type { CropOverlayLabels, CropRect } from '@/components/media/CropOverlay'
@@ -911,11 +912,19 @@ export default function Mp4GifStudioPage() {
     }
   }, [trimRange])
 
+  const handleSeek = useCallback((time: number) => {
+    const preview = previewRef.current
+    if (!preview) return
+    preview.currentTime = time
+    setCurrentTime(time)
+  }, [])
+
   const handlePreviewTimeUpdate = useCallback(() => {
     const preview = previewRef.current
     if (!preview) return
 
-    if (preview.currentTime >= trimRange[1]) {
+    // Only loop while playing, so seeking to the trim end does not snap back to the start.
+    if (!preview.paused && preview.currentTime >= trimRange[1]) {
       preview.pause()
       preview.currentTime = trimRange[0]
       setCurrentTime(trimRange[0])
@@ -1334,7 +1343,7 @@ export default function Mp4GifStudioPage() {
                     )}
                   </div>
 
-                  <div className="mt-4 flex flex-wrap items-center gap-3">
+                  <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
                     <Button
                       type="button"
                       variant="outline"
@@ -1369,6 +1378,14 @@ export default function Mp4GifStudioPage() {
                         </strong>
                       </span>
                     )}
+                    <PlaybackSeekBar
+                      range={trimRange}
+                      value={currentTime}
+                      onSeek={handleSeek}
+                      label={t('common.tools.mp4GifStudio.page.editor.playbackPosition')}
+                      disabled={!metadata || isExporting || previewKind !== 'video'}
+                      className="basis-full"
+                    />
                   </div>
                 </CardContent>
               </Card>

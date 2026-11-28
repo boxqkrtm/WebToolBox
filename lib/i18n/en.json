@@ -422,6 +422,7 @@
             "preview": "Preview",
             "play": "Play",
             "pause": "Pause",
+            "playbackPosition": "Playback position",
             "timeline": "Timeline",
             "startTime": "Start time",
             "endTime": "End time",

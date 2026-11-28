@@ -287,6 +287,7 @@
             "preview": "미리보기",
             "play": "재생",
             "pause": "일시정지",
+            "playbackPosition": "재생 위치",
             "timeline": "타임라인",
             "startTime": "시작 시간",
             "endTime": "종료 시간",
