@@ -264,7 +264,9 @@
             "optimizingGif": "GIFを最適化中...",
             "exportComplete": "書き出し完了",
             "exportingBrowser": "ブラウザーのエンコーダー（WebCodecs）で書き出し中...",
-            "exportingFfmpeg": "FFmpeg で書き出し中..."
+            "exportingFfmpeg": "FFmpeg で書き出し中...",
+            "remaining": "残り {time}",
+            "stop": "停止"
           },
           "errors": {
             "invalidFile": "対応している動画、GIF、または WebP ファイルを選択してください。",

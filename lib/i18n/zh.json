@@ -264,7 +264,9 @@
             "optimizingGif": "正在优化GIF...",
             "exportComplete": "导出完成",
             "exportingBrowser": "正在使用浏览器编码器（WebCodecs）导出...",
-            "exportingFfmpeg": "正在使用 FFmpeg 导出..."
+            "exportingFfmpeg": "正在使用 FFmpeg 导出...",
+            "remaining": "剩余 {time}",
+            "stop": "停止"
           },
           "errors": {
             "invalidFile": "请选择支持的视频、GIF 或 WebP 文件。",

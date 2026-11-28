@@ -399,7 +399,9 @@
             "optimizingGif": "Optimizing GIF...",
             "exportComplete": "Export complete",
             "exportingBrowser": "Exporting with the browser encoder (WebCodecs)...",
-            "exportingFfmpeg": "Exporting with FFmpeg..."
+            "exportingFfmpeg": "Exporting with FFmpeg...",
+            "remaining": "{time} left",
+            "stop": "Stop"
           },
           "errors": {
             "invalidFile": "Choose a supported video, GIF, or WebP file.",
