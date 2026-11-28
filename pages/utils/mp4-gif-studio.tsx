@@ -73,6 +73,7 @@ import {
   estimateMp4Bytes,
   estimateStudioPeakMemoryBytes,
   formatStudioBytes,
+  getDefaultStudioScale,
   getStudioOutputGeometry,
   parseStudioProbe,
 } from '@/lib/media/mp4GifStudio'
@@ -349,8 +350,14 @@ export default function Mp4GifStudioPage() {
   const [trimRange, setTrimRange] = useState<[number, number]>([0, 0])
   const [crop, setCrop] = useState<CropRect>(FULL_CROP)
   const [speed, setSpeed] = useState(1)
-  const [scale, setScale] = useState(100)
+  // `null` until the user moves the slider; then the format's default (GIF starts no larger
+  // than 1024 px a side) follows the format and crop.
+  const [scaleOverride, setScaleOverride] = useState<number | null>(null)
   const [format, setFormat] = useState<StudioOutputFormat>('mp4')
+  const scale = useMemo(() => {
+    if (scaleOverride !== null) return scaleOverride
+    return metadata ? getDefaultStudioScale(metadata, crop, format) : 100
+  }, [crop, format, metadata, scaleOverride])
 
   const [videoBitrateKbps, setVideoBitrateKbps] = useState(2500)
   const [mp4RateControl, setMp4RateControl] = useState<'bitrate' | 'quality'>('quality')
@@ -708,7 +715,7 @@ export default function Mp4GifStudioPage() {
     setTrimRange([0, 0])
     setCrop(FULL_CROP)
     setSpeed(1)
-    setScale(100)
+    setScaleOverride(null)
     setFormat('mp4')
     setVideoBitrateKbps(2500)
     setMp4RateControl('quality')
@@ -982,6 +989,7 @@ export default function Mp4GifStudioPage() {
     const signal = jobAbortRef.current?.signal
     let ffmpeg: FFmpeg | null = null
     let progressLogHandler: LogEventCallback | null = null
+    let tempFiles: string[] = []
 
     setResult(null)
     setResultUrl('')
@@ -1041,30 +1049,36 @@ export default function Mp4GifStudioPage() {
           outputName
         )
 
+        // Each pass reads the whole clip, so they share the progress bar equally.
+        let passIndex = 0
         progressLogHandler = ({ message }) => {
           const match = message.trim().match(/^out_time_us=(\d+)$/)
           if (!match) return
 
           const processedSeconds = Number(match[1]) / 1_000_000
+          const passFraction = clamp(processedSeconds / plan.effectiveDuration, 0, 1)
           const nextPercent = clamp(
-            Math.floor((processedSeconds / plan.effectiveDuration) * 100),
+            Math.floor(((passIndex + passFraction) / plan.passes.length) * 100),
             0,
             99
           )
           setProgress((value) => Math.max(value, nextPercent))
         }
         activeFfmpeg.on('log', progressLogHandler)
+        tempFiles = plan.tempFiles
 
         await safeDelete(activeFfmpeg, outputName)
-        const exitCode = await activeFfmpeg.exec([
-          '-progress',
-          'pipe:1',
-          '-stats_period',
-          '0.5',
-          ...plan.args,
-        ])
-        if (exitCode !== 0) {
-          throw new Error(`FFmpeg exited with code ${exitCode}`)
+        for (; passIndex < plan.passes.length; passIndex += 1) {
+          const exitCode = await activeFfmpeg.exec([
+            '-progress',
+            'pipe:1',
+            '-stats_period',
+            '0.5',
+            ...plan.passes[passIndex],
+          ])
+          if (exitCode !== 0) {
+            throw new Error(`FFmpeg pass ${passIndex + 1} exited with code ${exitCode}`)
+          }
         }
 
         const outputData = await activeFfmpeg.readFile(outputName)
@@ -1129,7 +1143,10 @@ export default function Mp4GifStudioPage() {
       if (ffmpeg && progressLogHandler) {
         ffmpeg.off('log', progressLogHandler)
       }
-      if (ffmpeg) await safeDelete(ffmpeg, outputName)
+      if (ffmpeg) {
+        await safeDelete(ffmpeg, outputName)
+        for (const file of tempFiles) await safeDelete(ffmpeg, file)
+      }
     }
   }, [
     autoDownload,
@@ -1470,7 +1487,7 @@ export default function Mp4GifStudioPage() {
                       step={5}
                       value={scale}
                       disabled={isExporting}
-                      onChange={(event) => setScale(event.currentTarget.valueAsNumber)}
+                      onChange={(event) => setScaleOverride(event.currentTarget.valueAsNumber)}
                       className="h-2 w-full cursor-pointer accent-primary disabled:cursor-not-allowed"
                     />
                   </div>

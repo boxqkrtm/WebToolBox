@@ -90,7 +90,10 @@ test.describe('MP4, GIF Studio export of a screen recording', () => {
         return { size: blob.size, width: video.videoWidth ?? 0, height: video.videoHeight ?? 0, duration: mediaElement.duration }
       })
             expect(info.size).toBeGreaterThan(0)
-      if (format !== 'ogg') {
+      if (format === 'gif') {
+        // GIF starts at the largest 5% step that fits 1024 px: 65% of 1573x918.
+        expect(info).toMatchObject({ width: 1022, height: 596 })
+      } else if (format !== 'ogg') {
         expect(info.width).toBeGreaterThan(1500)
         expect(info.height).toBeGreaterThan(900)
       }
@@ -104,4 +107,22 @@ test.describe('MP4, GIF Studio export of a screen recording', () => {
       }
     })
   }
+
+  test('starts GIF at a scale that fits 1024 px and keeps a scale the user picked', async ({ page }) => {
+    test.setTimeout(120_000)
+    await recordScreen(page)
+    const scaleValue = page.locator('#studio-scale')
+
+    await expect(scaleValue).toHaveValue('100')
+    await page.locator('label[for="studio-format-gif"]').click()
+    await expect(scaleValue).toHaveValue('65')
+    await expect(page.getByText('1022 × 596')).toBeVisible()
+    await page.locator('label[for="studio-format-mp4"]').click()
+    await expect(scaleValue).toHaveValue('100')
+
+    // A scale the user set stays when the format changes.
+    await scaleValue.fill('50')
+    await page.locator('label[for="studio-format-gif"]').click()
+    await expect(scaleValue).toHaveValue('50')
+  })
 })
