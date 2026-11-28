@@ -370,11 +370,23 @@
       },
       "mp4GifStudio": {
         "title": "MP4, GIF Studio",
-        "description": "Edit video and GIF files, then export as MP4, GIF, or animated WebP.",
+        "description": "Record your screen or edit videos and GIFs, then export as MP4, GIF, or animated WebP.",
         "page": {
           "upload": "Upload video, GIF, or WebP",
           "supportedFormats": "Supported formats: MP4, WebM, MOV, MKV, AVI, M4V, GIF, and WebP",
           "privacy": "Your files stay in your browser and are never uploaded.",
+          "recorder": {
+            "or": "or",
+            "start": "Record screen",
+            "recording": "Recording",
+            "paused": "Paused",
+            "pause": "Pause",
+            "resume": "Resume",
+            "stop": "Stop recording",
+            "duration": "Recording duration",
+            "startFailed": "Could not start screen recording. Check the screen sharing permission and try again.",
+            "empty": "Nothing was recorded. Try recording again."
+          },
           "replace": "Replace file",
           "startOver": "Start over",
           "status": {
@@ -625,23 +637,6 @@
           "invalidFile": "Invalid file type. Please upload .ttrm, .ttr, or .json file.",
           "download": "Download",
           "currentFile": "Current file:"
-        }
-      },
-      "videoRecorder": {
-        "title": "Video Recorder",
-        "description": "Record, stop, pause, and save your screen",
-        "page": {
-          "recordingSetup": "Recording Setup",
-          "preview": "Preview",
-          "durationLabel": "Duration:",
-          "start": "Start Recording",
-          "pause": "Pause",
-          "stop": "Stop",
-          "resume": "Resume",
-          "download": "Download"
-        },
-        "aria": {
-          "duration": "Recording duration"
         }
       }
     }

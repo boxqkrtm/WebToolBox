@@ -31,6 +31,7 @@ const nextConfig = {
       '/utils/gif-speed-changer',
       '/utils/gif-to-mp4-webp',
       '/utils/video-cutter-encoder',
+      '/utils/video-recorder',
       '/category/gif',
     ].map((source) => ({
       source,

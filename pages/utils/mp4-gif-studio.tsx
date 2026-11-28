@@ -28,6 +28,7 @@ import {
 } from 'lucide-react'
 
 import CropOverlay from '@/components/media/CropOverlay'
+import ScreenRecorder from '@/components/media/ScreenRecorder'
 
 import type { CropOverlayLabels, CropRect } from '@/components/media/CropOverlay'
 import {
@@ -332,6 +333,7 @@ export default function Mp4GifStudioPage() {
   )
 
   const [uploadKey, setUploadKey] = useState(0)
+  const [isRecording, setIsRecording] = useState(false)
   const [sourceFile, setSourceFile] = useState<File | null>(null)
   const [metadata, setMetadata] = useState<StudioMediaMetadata | null>(null)
   const [previewUrl, setPreviewUrl] = useState('')
@@ -1308,9 +1310,23 @@ export default function Mp4GifStudioPage() {
                           accept={STUDIO_UPLOAD_ACCEPT}
                           onFileSelect={(file) => void handleSourceFile(file)}
                           label={t('common.tools.mp4GifStudio.page.upload')}
-                          disabled={isBusy}
+                          disabled={isBusy || isRecording}
                           className="mt-0 [&>label]:border-zinc-600 [&>label]:hover:bg-zinc-900"
                         />
+                        <div className="mt-4 flex flex-col items-center gap-2">
+                          <span className="text-xs uppercase tracking-wide text-zinc-500">
+                            {t('common.tools.mp4GifStudio.page.recorder.or')}
+                          </span>
+                          <ScreenRecorder
+                            onRecorded={(file) => void handleSourceFile(file)}
+                            onRecordingChange={(recording) => {
+                              setIsRecording(recording)
+                              if (recording) setErrorMessage('')
+                            }}
+                            onError={setErrorMessage}
+                            disabled={isBusy}
+                          />
+                        </div>
                         <p className="mt-4 text-center text-sm text-zinc-400">
                           {t('common.tools.mp4GifStudio.page.privacy')}
                         </p>

@@ -235,11 +235,23 @@
       },
       "mp4GifStudio": {
         "title": "MP4, GIF Studio",
-        "description": "编辑视频和 GIF，并导出为 MP4、GIF 或动态 WebP。",
+        "description": "录制屏幕或编辑视频和 GIF，并导出为 MP4、GIF 或动态 WebP。",
         "page": {
           "upload": "上传视频、GIF 或 WebP",
           "supportedFormats": "支持的格式：MP4、WebM、MOV、MKV、AVI、M4V、GIF、WebP",
           "privacy": "文件仅在浏览器中处理，不会上传到服务器。",
+          "recorder": {
+            "or": "或",
+            "start": "录制屏幕",
+            "recording": "正在录制",
+            "paused": "已暂停",
+            "pause": "暂停",
+            "resume": "继续",
+            "stop": "停止录制",
+            "duration": "录制时长",
+            "startFailed": "无法开始屏幕录制。请检查屏幕共享权限后重试。",
+            "empty": "没有录制到任何内容。请重新录制。"
+          },
           "replace": "更换文件",
           "startOver": "重新开始",
           "status": {
@@ -605,23 +617,6 @@
       "tetrioReplayEditor": {
         "title": "Tetrio回放编辑器",
         "description": "编辑Tetrio回放文件"
-      },
-      "videoRecorder": {
-        "title": "视频录制",
-        "description": "录制、停止、暂停和保存屏幕",
-        "page": {
-          "recordingSetup": "录制设置",
-          "preview": "预览",
-          "durationLabel": "时长：",
-          "start": "开始录制",
-          "pause": "暂停",
-          "stop": "停止",
-          "resume": "继续",
-          "download": "下载"
-        },
-        "aria": {
-          "duration": "录制时长"
-        }
       }
     }
   },

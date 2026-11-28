@@ -40,7 +40,7 @@ const routeMetaMap: Record<string, RouteMeta> = {
   "/utils/mp4-gif-studio": {
     slug: "mp4-gif-studio",
     title: "MP4/GIF Studio",
-    description: "Trim, crop, and export video or GIF sources as MP4, GIF, or animated WebP.",
+    description: "Record your screen, or trim, crop, and export video or GIF sources as MP4, GIF, or animated WebP.",
     section: "Image & Video",
   },
   "/utils/tetrio-replay-editor": {
@@ -108,12 +108,6 @@ const routeMetaMap: Record<string, RouteMeta> = {
     title: "Booth Algorithm Multiplier",
     description: "Multiply binary values using Booth's algorithm.",
     section: "Etc",
-  },
-  "/utils/video-recorder": {
-    slug: "video-recorder",
-    title: "Video Recorder",
-    description: "Record, stop, pause, and save your screen.",
-    section: "Image & Video",
   },
 };
 

@@ -9,7 +9,6 @@ export default function ImageVideoCategoryPage() {
         { href: '/utils/mp4-gif-studio', toolKey: 'mp4GifStudio' },
         { href: '/utils/qr-code-generator', toolKey: 'qrCode' },
         { href: '/utils/svg-preview', toolKey: 'svgPreview' },
-        { href: '/utils/video-recorder', toolKey: 'videoRecorder' },
       ]}
     />
   );
