@@ -137,5 +137,31 @@ test.describe('MP4, GIF Studio layout', () => {
     await expect(exportBar.getByTestId('studio-export-button')).toBeVisible()
     await exportBar.getByText('GIF', { exact: true }).click()
     await expect(page.getByTestId('studio-export-button')).toHaveText(/GIF$/)
+
+    // Status and the export progress bar live in the export bar, not at the top of the page.
+    await expect(exportBar.getByTestId('studio-status')).toContainText('Ready to edit')
+    await expect(page.getByTestId('studio-status')).toHaveCount(1)
+    await page.evaluate(() => {
+      const bar = document.querySelector('[data-testid="studio-export-bar"]')!
+      const observer = new MutationObserver(() => {
+        if (bar.querySelector('[role="progressbar"]')) {
+          document.body.dataset.sawBarProgress = 'true'
+          observer.disconnect()
+        }
+      })
+      observer.observe(bar, { childList: true, subtree: true })
+    })
+    await page.locator('#studio-auto-download').uncheck()
+    await page.getByTestId('studio-export-button').click()
+    await expect(page.getByTestId('studio-result')).toBeVisible({ timeout: 150_000 })
+    await expect(page.locator('body')).toHaveAttribute('data-saw-bar-progress', 'true')
+    await expect(exportBar.getByTestId('studio-status')).toContainText('Export complete')
+
+    // The page is padded so the end of the content is not hidden behind the taller bar.
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    const barBox = await exportBar.boundingBox()
+    const download = await page.getByTestId('studio-result').getByRole('link', { name: 'Download' }).boundingBox()
+    const lastCard = await page.locator('#studio-source-heading').boundingBox()
+    expect(Math.max(download!.y + download!.height, lastCard!.y)).toBeLessThanOrEqual(barBox!.y)
   })
 })

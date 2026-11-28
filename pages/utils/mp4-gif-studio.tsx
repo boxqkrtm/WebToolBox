@@ -36,7 +36,7 @@ import {
 } from '@/components/media/TimeRangeControl'
 import type { TimeRangeEndpoint } from '@/components/media/TimeRangeControl'
 import UtilsLayout from '@/components/layout/UtilsLayout'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button, buttonVariants } from '@/components/ui/button'
 import {
   Card,
@@ -327,6 +327,7 @@ export default function Mp4GifStudioPage() {
   const jobIdRef = useRef(0)
   const exportIdRef = useRef(0)
   const previewRef = useRef<HTMLVideoElement>(null)
+  const exportBarRef = useRef<HTMLDivElement>(null)
   const webCodecsAvailable = useSyncExternalStore(
     subscribeToNothing,
     hasWebCodecsVideoSupport,
@@ -375,6 +376,7 @@ export default function Mp4GifStudioPage() {
   const [autoDownload, setAutoDownload] = useState(true)
   const [activeEngine, setActiveEngine] = useState<'browser' | 'ffmpeg' | null>(null)
 
+  const [exportBarHeight, setExportBarHeight] = useState(96)
   const [result, setResult] = useState<ResultState | null>(null)
   const [resultUrl, setResultUrl] = useState('')
 
@@ -535,6 +537,16 @@ export default function Mp4GifStudioPage() {
       }
     }
   }, [])
+
+  // Keep the page padded by the fixed export bar's height, which grows with status and errors.
+  const hasSource = Boolean(sourceFile)
+  useEffect(() => {
+    const bar = exportBarRef.current
+    if (!hasSource || !bar) return
+    const observer = new ResizeObserver(() => setExportBarHeight(bar.offsetHeight))
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [hasSource])
 
   useEffect(() => {
     return () => {
@@ -1132,53 +1144,58 @@ export default function Mp4GifStudioPage() {
     }
   }, [metadata])
 
+  // Shown in the export bar once a source is loaded, and above the editor before that.
+  const errorAlert = errorMessage ? (
+    <Alert variant="destructive" className="py-3">
+      <AlertDescription>{errorMessage}</AlertDescription>
+    </Alert>
+  ) : null
+
+  const statusPanel = phaseText ? (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="studio-status"
+      className="rounded-lg border bg-muted/30 px-4 py-2"
+    >
+      <div className="flex items-center gap-3 text-sm font-medium">
+        {isBusy && (
+          <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
+        )}
+        <span>{phaseText}</span>
+        {isExporting && (
+          <span className="ml-auto font-mono tabular-nums">{progress}%</span>
+        )}
+      </div>
+      {isExporting && (
+        <div
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progress}
+          className="mt-2 h-2 overflow-hidden rounded-full bg-secondary"
+        >
+          <div
+            className="h-full rounded-full bg-primary transition-[width]"
+            style={{ width: `${progress}%` }}
+          />
+        </div>
+      )}
+    </div>
+  ) : null
+
   return (
     <UtilsLayout
       title={t('common.tools.mp4GifStudio.title')}
       description={t('common.tools.mp4GifStudio.description')}
     >
-      <div className={`mx-auto max-w-5xl space-y-5 ${sourceFile ? 'pb-28' : ''}`}>
-        {errorMessage && (
-          <Alert variant="destructive">
-            <AlertTitle>{t('common.tools.mp4GifStudio.title')}</AlertTitle>
-            <AlertDescription>{errorMessage}</AlertDescription>
-          </Alert>
-        )}
-
-        {phaseText && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="rounded-lg border bg-muted/30 px-4 py-3"
-          >
-            <div className="flex items-center gap-3 text-sm font-medium">
-              {isBusy && (
-                <LoaderCircle
-                  className="h-4 w-4 animate-spin text-primary"
-                  aria-hidden="true"
-                />
-              )}
-              <span>{phaseText}</span>
-              {isExporting && (
-                <span className="ml-auto font-mono tabular-nums">{progress}%</span>
-              )}
-            </div>
-            {isExporting && (
-              <div
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={progress}
-                className="mt-3 h-2 overflow-hidden rounded-full bg-secondary"
-              >
-                <div
-                  className="h-full rounded-full bg-primary transition-[width]"
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
-            )}
-          </div>
-        )}
+      <div
+        className="mx-auto max-w-5xl space-y-5"
+        style={sourceFile ? { paddingBottom: exportBarHeight + 16 } : undefined}
+      >
+        {/* Before a source loads there is no export bar, so status and errors show here. */}
+        {!sourceFile && errorAlert}
+        {!sourceFile && statusPanel}
 
         <div className="min-w-0 space-y-5" aria-busy={isExporting}>
           <Card role="region" aria-labelledby="studio-preview-heading">
@@ -2055,8 +2072,15 @@ export default function Mp4GifStudioPage() {
             role="region"
             aria-labelledby="studio-export-heading"
             data-testid="studio-export-bar"
+            ref={exportBarRef}
             className="fixed inset-x-0 bottom-0 z-40 border-t bg-background shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
           >
+            {(errorMessage || phaseText) && (
+              <div className="mx-auto max-w-5xl space-y-2 px-4 pt-3">
+                {errorAlert}
+                {statusPanel}
+              </div>
+            )}
             <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
               <h2 id="studio-export-heading" className="sr-only">
                 {t('common.tools.mp4GifStudio.page.export.title')}

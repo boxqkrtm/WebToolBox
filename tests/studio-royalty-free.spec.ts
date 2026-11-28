@@ -208,6 +208,8 @@ test.describe('MP4, GIF Studio royalty-free pipeline', () => {
         "This browser cannot convert this video's codec",
         { timeout: 100_000 }
       )
+      // Errors show in the fixed export bar, next to the button that caused them.
+      await expect(page.getByTestId('studio-export-bar').getByRole('alert')).toBeVisible()
     })
   })
 })
