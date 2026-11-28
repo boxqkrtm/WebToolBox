@@ -65,32 +65,6 @@ test.describe('MP4, GIF Studio royalty-free pipeline', () => {
     expect(requests.thirdParty).toEqual([])
   })
 
-  test('exports WebM (VP9 + Opus) with audio when an explicit preset forces FFmpeg', async ({ page }) => {
-    test.setTimeout(180_000)
-    await loadH264Source(page)
-
-    await page.getByText('Advanced settings').click()
-    await page.locator('#studio-preset').click()
-    await page.getByRole('option', { name: 'Medium' }).click()
-    await page.getByTestId('studio-export-button').click()
-
-    const result = page.getByTestId('studio-result')
-    await expect(result).toBeVisible({ timeout: 150_000 })
-    await expect(page.getByTestId('studio-webm-fallback')).toBeVisible()
-    await expect(result.getByRole('link', { name: 'Download' })).toHaveAttribute(
-      'download',
-      'h264-aac-edited.webm'
-    )
-
-    const codecs = await result.locator('video').evaluate(async (video: HTMLVideoElement) => {
-      const blob = await (await fetch(video.src)).blob()
-      const head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer())
-      const text = Array.from(head, (byte) => String.fromCharCode(byte)).join('')
-      return { type: blob.type, vp9: text.includes('V_VP9'), opus: text.includes('A_OPUS') }
-    })
-    expect(codecs).toEqual({ type: 'video/webm', vp9: true, opus: true })
-  })
-
   test('exports only the audio as Opus in Ogg with fixed settings', async ({ page }) => {
     test.setTimeout(180_000)
     await loadH264Source(page)
@@ -98,7 +72,6 @@ test.describe('MP4, GIF Studio royalty-free pipeline', () => {
     await page.locator('label[for="studio-format-ogg"]').click()
     await page.getByText('Advanced settings').click()
     await expect(page.getByTestId('studio-advanced')).toContainText('Encoder settings are fixed')
-    await expect(page.getByTestId('studio-ffmpeg-command')).toContainText('-c:a libopus -b:a 128k -vn -f ogg')
     await page.getByTestId('studio-export-button').click()
 
     const result = page.getByTestId('studio-result')
@@ -139,17 +112,6 @@ test.describe('MP4, GIF Studio royalty-free pipeline', () => {
     await expect(page.locator('#studio-format-ogg')).toBeDisabled()
     await page.locator('label[for="studio-format-ogg"]').click({ force: true })
     await expect(page.locator('#studio-format-mp4')).toBeChecked()
-  })
-
-  test('keeps H.264 + AAC in the native FFmpeg command', async ({ page }) => {
-    test.setTimeout(120_000)
-    await loadH264Source(page)
-
-    await page.getByText('Advanced settings').click()
-    const command = page.getByTestId('studio-ffmpeg-command')
-    await expect(command).toContainText('-c:v libx264')
-    await expect(command).toContainText('-c:a aac')
-    await expect(command).toContainText('-f mp4')
   })
 
   test('exports MP4 with the browser encoder when it can encode H.264', async ({ page }) => {
@@ -223,6 +185,16 @@ test.describe('MP4, GIF Studio royalty-free pipeline', () => {
       await expect(page.getByTestId('studio-result-engine')).toContainText('FFmpeg (WebAssembly)')
       await expect(page.getByTestId('studio-webm-fallback')).toBeVisible()
       await expect(result).toContainText('48 × 32')
+      await expect(result.getByRole('link', { name: 'Download' })).toHaveAttribute(
+        'download',
+        'frames-edited.webm'
+      )
+      const codec = await result.locator('video').evaluate(async (video: HTMLVideoElement) => {
+        const blob = await (await fetch(video.src)).blob()
+        const head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer())
+        return { type: blob.type, vp9: Array.from(head, (b) => String.fromCharCode(b)).join('').includes('V_VP9') }
+      })
+      expect(codec).toEqual({ type: 'video/webm', vp9: true })
       expect(requests.coreRequests.length).toBeGreaterThan(0)
       expect(requests.thirdParty).toEqual([])
     })

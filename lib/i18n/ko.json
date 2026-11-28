@@ -341,14 +341,6 @@
             "estimatedMemory": "예상 최대 메모리",
             "frameRate": "프레임 속도",
             "sourceFrameRate": "원본 프레임 속도",
-            "encodingPreset": "인코딩 프리셋",
-            "presetAuto": "자동 (가장 빠른 방법)",
-            "presetUltrafast": "초고속",
-            "presetVeryfast": "매우 빠름",
-            "presetMedium": "보통",
-            "presetSlow": "느림",
-            "presetVeryslow": "매우 느림",
-            "ffmpegCommandRecommended": "FFmpeg 명령어 권장",
             "includeAudio": "오디오 포함",
             "audioBitrate": "오디오 비트레이트",
             "colorCount": "색상 수",
@@ -371,15 +363,9 @@
             "lossless": "무손실",
             "exportButton": "파일 내보내기",
             "autoDownload": "내보내기 완료 후 자동으로 다운로드",
-            "presetFfmpegOnly": "프리셋을 직접 고르면 항상 FFmpeg로 인코딩하며, 특허 로열티 없는 WebM(VP9 + Opus)으로 내보냅니다. 자동은 브라우저 MP4 인코더를 먼저 씁니다.",
             "memoryBrowserHint": "이 한도는 FFmpeg로 대체될 때만 적용됩니다. 브라우저 인코더를 먼저 시도합니다."
           },
           "engine": {
-            "title": "인코딩 엔진",
-            "auto": "자동 (브라우저 하드웨어 가속 우선)",
-            "ffmpeg": "FFmpeg (WebAssembly)만 사용, WebM 출력",
-            "autoHint": "자동 모드는 브라우저 내장 WebCodecs 인코더로 MP4(H.264)를 만들고, 기기가 지원하면 하드웨어 가속을 사용합니다. 브라우저가 MP4를 만들 수 없으면 FFmpeg가 특허 로열티 없는 WebM(VP9 + Opus)으로 대신 내보냅니다. GIF와 WebP는 항상 FFmpeg를 사용합니다.",
-            "unavailableHint": "이 브라우저는 WebCodecs를 지원하지 않아 MP4 대신 FFmpeg가 특허 로열티 없는 WebM(VP9 + Opus)으로 내보냅니다.",
             "usedLabel": "인코더",
             "resultBrowserHardware": "브라우저 WebCodecs (하드웨어 가속)",
             "resultBrowser": "브라우저 WebCodecs",
@@ -391,13 +377,6 @@
             "download": "다운로드",
             "previewAlt": "내보낸 미디어 미리보기",
             "webmFallback": "이 브라우저는 MP4(H.264)를 인코딩할 수 없어 특허 로열티 없는 WebM(VP9 + Opus)으로 내보냈습니다."
-          },
-          "command": {
-            "title": "FFmpeg 명령어",
-            "description": "더 빠른 처리가 필요하면 같은 편집 설정을 네이티브 FFmpeg에서 실행하세요 (H.264 + AAC MP4).",
-            "copy": "FFmpeg 명령어 복사",
-            "copied": "명령어를 복사했습니다.",
-            "hint": "원본 파일을 현재 폴더에 놓고 이 명령어를 터미널에 붙여넣으세요."
           }
         }
       },

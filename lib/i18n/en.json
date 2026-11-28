@@ -476,14 +476,6 @@
             "estimatedMemory": "Estimated peak memory",
             "frameRate": "Frame rate",
             "sourceFrameRate": "Source frame rate",
-            "encodingPreset": "Encoding preset",
-            "presetAuto": "Auto (fastest available)",
-            "presetUltrafast": "Ultrafast",
-            "presetVeryfast": "Very fast",
-            "presetMedium": "Medium",
-            "presetSlow": "Slow",
-            "presetVeryslow": "Very slow",
-            "ffmpegCommandRecommended": "FFmpeg command recommended",
             "includeAudio": "Include audio",
             "audioBitrate": "Audio bitrate",
             "colorCount": "Color count",
@@ -506,15 +498,9 @@
             "lossless": "Lossless",
             "exportButton": "Export file",
             "autoDownload": "Download automatically when export completes",
-            "presetFfmpegOnly": "Choosing a specific preset always uses FFmpeg, which exports a royalty-free WebM (VP9 + Opus). Auto tries the browser's MP4 encoder first.",
             "memoryBrowserHint": "This limit applies only if export falls back to FFmpeg. The browser encoder is tried first."
           },
           "engine": {
-            "title": "Encoding engine",
-            "auto": "Auto (browser hardware acceleration first)",
-            "ffmpeg": "FFmpeg (WebAssembly) only, WebM output",
-            "autoHint": "Auto encodes MP4 (H.264) with the browser's built-in WebCodecs encoder, using hardware acceleration when the device supports it. If the browser cannot make the MP4, FFmpeg exports a royalty-free WebM (VP9 + Opus) instead. GIF and WebP always use FFmpeg.",
-            "unavailableHint": "This browser does not support WebCodecs, so FFmpeg exports a royalty-free WebM (VP9 + Opus) instead of MP4.",
             "usedLabel": "Encoder",
             "resultBrowserHardware": "Browser WebCodecs (hardware acceleration)",
             "resultBrowser": "Browser WebCodecs",
@@ -526,13 +512,6 @@
             "download": "Download",
             "previewAlt": "Exported media preview",
             "webmFallback": "This browser could not encode MP4 (H.264), so a royalty-free WebM (VP9 + Opus) was exported instead."
-          },
-          "command": {
-            "title": "FFmpeg command",
-            "description": "Run the same edit with native FFmpeg for faster processing (H.264 + AAC MP4).",
-            "copy": "Copy FFmpeg command",
-            "copied": "Command copied.",
-            "hint": "Place the source file in the current folder, then paste this command into your terminal."
           }
         }
       },

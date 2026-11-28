@@ -13,8 +13,6 @@ import { FFmpeg } from '@ffmpeg/ffmpeg'
 import type { LogEventCallback } from '@ffmpeg/ffmpeg'
 import { fetchFile, toBlobURL } from '@ffmpeg/util'
 import {
-  Check,
-  Copy,
   Crop,
   Download,
   FileVideo2,
@@ -63,7 +61,6 @@ import {
 import { useI18n } from '@/lib/i18n/i18nContext'
 import {
   MAX_GIFSICLE_LOSSY,
-  buildGifsicleCommand,
   optimizeGifWithGifsicle,
 } from '@/lib/media/gifsicle'
 import {
@@ -96,7 +93,6 @@ import {
 import type { BrowserStudioSource } from '@/lib/media/browserStudio'
 import type {
   StudioMediaMetadata,
-  StudioMp4Preset,
   StudioOutputFormat,
   StudioOutputGeometry,
   StudioSettings,
@@ -105,8 +101,6 @@ import type {
 const UPLOAD_ID = 'mp4-gif-studio-upload'
 const FULL_CROP: CropRect = { x: 0, y: 0, width: 100, height: 100 }
 
-/** `auto` tries the browser's WebCodecs encoder first and falls back to FFmpeg. */
-type EncoderEngine = 'auto' | 'ffmpeg'
 type ExportEngine = 'browserHardware' | 'browser' | 'ffmpeg'
 
 const EXPORT_ENGINE_LABEL_KEYS: Record<ExportEngine, string> = {
@@ -189,7 +183,8 @@ async function safeDelete(ffmpeg: FFmpeg, path: string) {
 async function probeWithFfmpeg(
   ffmpeg: FFmpeg,
   inputName: string,
-  probeName: string
+  probeName: string,
+  fallbackDuration?: number
 ): Promise<StudioMediaMetadata> {
   const probeLogs: string[] = []
   const probeLogHandler: LogEventCallback = ({ message }) => {
@@ -204,14 +199,15 @@ async function probeWithFfmpeg(
     ffmpeg.off('log', probeLogHandler)
   }
 
+  let rawProbe: string
   try {
-    const rawProbe = await ffmpeg.readFile(probeName, 'utf8')
-    return parseStudioProbe(String(rawProbe))
+    rawProbe = String(await ffmpeg.readFile(probeName, 'utf8'))
   } catch {
     throw new Error(
       `FFprobe exited with code ${probeExitCode}: ${probeLogs.slice(-4).join(' | ')}`
     )
   }
+  return parseStudioProbe(rawProbe, fallbackDuration)
 }
 
 async function createFfmpegPreview(
@@ -320,11 +316,6 @@ function downloadStudioResult(url: string, fileName: string) {
   link.remove()
 }
 
-function quoteFfmpegArgument(argument: string) {
-  if (/^[a-zA-Z0-9_./:=,+-]+$/.test(argument)) return argument
-  return `"${argument.replace(/"/g, '\\"')}"`
-}
-
 export default function Mp4GifStudioPage() {
   const { t } = useI18n()
   const ffmpegRef = useRef<FFmpeg | null>(null)
@@ -361,10 +352,9 @@ export default function Mp4GifStudioPage() {
   const [format, setFormat] = useState<StudioOutputFormat>('mp4')
 
   const [videoBitrateKbps, setVideoBitrateKbps] = useState(2500)
-  const [mp4RateControl, setMp4RateControl] = useState<'bitrate' | 'quality'>('bitrate')
-  const [mp4Crf, setMp4Crf] = useState(23)
+  const [mp4RateControl, setMp4RateControl] = useState<'bitrate' | 'quality'>('quality')
+  const [mp4Crf, setMp4Crf] = useState(24)
   const [mp4FrameRate, setMp4FrameRate] = useState<'source' | 24 | 30 | 60>('source')
-  const [mp4Preset, setMp4Preset] = useState<StudioMp4Preset>('auto')
   const [includeAudio, setIncludeAudio] = useState(true)
   const [audioBitrateKbps, setAudioBitrateKbps] = useState(128)
 
@@ -383,13 +373,10 @@ export default function Mp4GifStudioPage() {
   const [webpLossless, setWebpLossless] = useState(false)
   const [webpLoopForever, setWebpLoopForever] = useState(true)
   const [autoDownload, setAutoDownload] = useState(true)
-  const [encoderEngine, setEncoderEngine] = useState<EncoderEngine>('auto')
   const [activeEngine, setActiveEngine] = useState<'browser' | 'ffmpeg' | null>(null)
 
   const [result, setResult] = useState<ResultState | null>(null)
   const [resultUrl, setResultUrl] = useState('')
-  const [commandCopied, setCommandCopied] = useState(false)
-
 
   const settings = useMemo<StudioSettings>(
     () => ({
@@ -403,7 +390,6 @@ export default function Mp4GifStudioPage() {
         videoBitrateKbps,
         crf: mp4Crf,
         frameRate: mp4FrameRate,
-        preset: mp4Preset,
         includeAudio,
         audioBitrateKbps,
       },
@@ -439,7 +425,6 @@ export default function Mp4GifStudioPage() {
       gifGifsicleLossy,
       includeAudio,
       mp4FrameRate,
-      mp4Preset,
       mp4RateControl,
       mp4Crf,
       scale,
@@ -504,36 +489,7 @@ export default function Mp4GifStudioPage() {
 
   const exceedsMemoryLimit = estimatedMemoryBytes > MAX_ESTIMATED_MEMORY_BYTES
   // The memory estimate models FFmpeg.wasm; the WebCodecs path streams from the file instead.
-  // Picking an explicit x264 preset means the user wants FFmpeg's encoder.
-  const canTryBrowserExport =
-    encoderEngine === 'auto' && mp4Preset === 'auto' && format === 'mp4' && webCodecsAvailable
-
-  const nativeFfmpegCommand = useMemo(() => {
-    if (!metadata || !sourceFile) return ''
-
-    try {
-      const outputName = `${getBaseName(sourceFile.name)}-edited.${format}`
-      const plan = buildStudioExportPlan(
-        metadata,
-        settings,
-        sourceFile.name,
-        outputName,
-        'native'
-      )
-      const ffmpegCommand = ['ffmpeg', ...plan.args.map(quoteFfmpegArgument)].join(' ')
-      if (format === 'gif' && gifGifsicleLossy > 0) {
-        const gifsicleCommand = `gifsicle ${buildGifsicleCommand(
-          gifGifsicleLossy,
-          quoteFfmpegArgument(outputName),
-          quoteFfmpegArgument(outputName)
-        )}`
-        return `${ffmpegCommand} && ${gifsicleCommand}`
-      }
-      return ffmpegCommand
-    } catch {
-      return ''
-    }
-  }, [format, gifGifsicleLossy, metadata, settings, sourceFile])
+  const canTryBrowserExport = format === 'mp4' && webCodecsAvailable
 
   const phaseText =
     currentPhase === 'idle'
@@ -652,7 +608,12 @@ export default function Mp4GifStudioPage() {
         } else {
           await ffmpeg.writeFile(inputName, await fetchFile(file))
         }
-        const metadata = await probeWithFfmpeg(ffmpeg, inputName, probeName)
+        const metadata = await probeWithFfmpeg(
+          ffmpeg,
+          inputName,
+          probeName,
+          browserSource?.metadata.duration
+        )
         if (sourceId !== jobIdRef.current) {
           throw new Error('The studio source changed while FFmpeg was analyzing it')
         }
@@ -728,10 +689,9 @@ export default function Mp4GifStudioPage() {
     setScale(100)
     setFormat('mp4')
     setVideoBitrateKbps(2500)
-    setMp4RateControl('bitrate')
-    setMp4Crf(23)
+    setMp4RateControl('quality')
+    setMp4Crf(24)
     setMp4FrameRate('source')
-    setMp4Preset('auto')
     setIncludeAudio(true)
     setAudioBitrateKbps(128)
     setGifFps(15)
@@ -991,18 +951,6 @@ export default function Mp4GifStudioPage() {
     }
   }, [])
 
-  const handleCopyFfmpegCommand = useCallback(async () => {
-    if (!nativeFfmpegCommand) return
-
-    try {
-      await navigator.clipboard.writeText(nativeFfmpegCommand)
-      setCommandCopied(true)
-      window.setTimeout(() => setCommandCopied(false), 2000)
-    } catch {
-      setCommandCopied(false)
-    }
-  }, [nativeFfmpegCommand])
-
   const handleExport = useCallback(async () => {
     const current = currentSourceRef.current
     if (!current || !sourceFile || !metadata || isExporting) return
@@ -1027,12 +975,7 @@ export default function Mp4GifStudioPage() {
       let effectiveDuration = 0
       let extension: string = format
 
-      if (
-        encoderEngine === 'auto' &&
-        format === 'mp4' &&
-        snapshot.mp4.preset === 'auto' &&
-        hasWebCodecsVideoSupport()
-      ) {
+      if (format === 'mp4' && hasWebCodecsVideoSupport()) {
         try {
           const browserSource = await getBrowserSource(current, signal)
           if (browserSource) {
@@ -1168,7 +1111,6 @@ export default function Mp4GifStudioPage() {
     }
   }, [
     autoDownload,
-    encoderEngine,
     estimatedMemoryBytes,
     exceedsMemoryLimit,
     format,
@@ -1553,36 +1495,6 @@ export default function Mp4GifStudioPage() {
                                     </p>
                   {format === 'mp4' && (
                     <div className="space-y-5">
-                      <div className="space-y-1.5">
-                        <Label htmlFor="studio-encoder-engine">
-                          {t('common.tools.mp4GifStudio.page.engine.title')}
-                        </Label>
-                        <Select
-                          value={encoderEngine}
-                          onValueChange={(value) =>
-                            setEncoderEngine(value === 'ffmpeg' ? 'ffmpeg' : 'auto')
-                          }
-                          disabled={isExporting}
-                        >
-                          <SelectTrigger id="studio-encoder-engine">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="auto">
-                              {t('common.tools.mp4GifStudio.page.engine.auto')}
-                            </SelectItem>
-                            <SelectItem value="ffmpeg">
-                              {t('common.tools.mp4GifStudio.page.engine.ffmpeg')}
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
-                        <p className="text-xs leading-relaxed text-muted-foreground">
-                          {webCodecsAvailable
-                            ? t('common.tools.mp4GifStudio.page.engine.autoHint')
-                            : t('common.tools.mp4GifStudio.page.engine.unavailableHint')}
-                        </p>
-                      </div>
-
                       <fieldset className="space-y-3">
                         <legend className="text-sm font-medium">
                           {t('common.tools.mp4GifStudio.page.export.rateControl')}
@@ -1687,50 +1599,6 @@ export default function Mp4GifStudioPage() {
                             <SelectItem value="60">60 FPS</SelectItem>
                           </SelectContent>
                         </Select>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <Label htmlFor="studio-preset">
-                          {t('common.tools.mp4GifStudio.page.export.encodingPreset')}
-                        </Label>
-                        <Select
-                          value={mp4Preset}
-                          onValueChange={(value) =>
-                            setMp4Preset(value as StudioMp4Preset)
-                          }
-                          disabled={isExporting}
-                        >
-                          <SelectTrigger id="studio-preset">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="auto">
-                              {t('common.tools.mp4GifStudio.page.export.presetAuto')}
-                            </SelectItem>
-                            <SelectItem value="ultrafast">
-                              {t('common.tools.mp4GifStudio.page.export.presetUltrafast')}
-                            </SelectItem>
-                            <SelectItem value="veryfast">
-                              {t('common.tools.mp4GifStudio.page.export.presetVeryfast')}
-                            </SelectItem>
-                            <SelectItem value="medium">
-                              {t('common.tools.mp4GifStudio.page.export.presetMedium')}
-                            </SelectItem>
-                            <SelectItem value="slow">
-                              {t('common.tools.mp4GifStudio.page.export.presetSlow')}{' '}
-                              ({t('common.tools.mp4GifStudio.page.export.ffmpegCommandRecommended')})
-                            </SelectItem>
-                            <SelectItem value="veryslow">
-                              {t('common.tools.mp4GifStudio.page.export.presetVeryslow')}{' '}
-                              ({t('common.tools.mp4GifStudio.page.export.ffmpegCommandRecommended')})
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
-                        {encoderEngine === 'auto' && webCodecsAvailable && (
-                          <p className="text-xs leading-relaxed text-muted-foreground">
-                            {t('common.tools.mp4GifStudio.page.export.presetFfmpegOnly')}
-                          </p>
-                        )}
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -2050,43 +1918,6 @@ export default function Mp4GifStudioPage() {
                       )}
                     </p>
                   )}
-                {nativeFfmpegCommand && (
-                  <section aria-labelledby="studio-command-heading" className="space-y-3 border-t pt-5">
-                    <div className="space-y-1">
-                      <h3 id="studio-command-heading" className="font-semibold">
-                        {t('common.tools.mp4GifStudio.page.command.title')}
-                      </h3>
-                      <p className="text-sm text-muted-foreground">
-                        {t('common.tools.mp4GifStudio.page.command.description')}
-                      </p>
-                    </div>
-                    <div className="relative rounded-lg border bg-zinc-950 p-4 pr-14 text-zinc-100">
-                      <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all font-mono text-xs leading-6 sm:text-sm">
-                        <code data-testid="studio-ffmpeg-command">{nativeFfmpegCommand}</code>
-                      </pre>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="icon"
-                        className="absolute right-3 top-3"
-                        aria-label={t('common.tools.mp4GifStudio.page.command.copy')}
-                        title={t('common.tools.mp4GifStudio.page.command.copy')}
-                        onClick={() => void handleCopyFfmpegCommand()}
-                      >
-                        {commandCopied ? (
-                          <Check className="h-4 w-4" aria-hidden="true" />
-                        ) : (
-                          <Copy className="h-4 w-4" aria-hidden="true" />
-                        )}
-                      </Button>
-                    </div>
-                    <p className="text-sm text-muted-foreground">
-                      {commandCopied
-                        ? t('common.tools.mp4GifStudio.page.command.copied')
-                        : t('common.tools.mp4GifStudio.page.command.hint')}
-                    </p>
-                  </section>
-                )}
               </CollapsibleSection>
 
               <Card role="region" aria-labelledby="studio-source-heading">

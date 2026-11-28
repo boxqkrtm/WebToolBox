@@ -90,45 +90,17 @@ test.describe('MP4, GIF Studio', () => {
     await expect(page.getByTestId('studio-result-engine')).toContainText(/WebCodecs|FFmpeg/)
   })
 
-  test('exports a GIF to royalty-free WebM with the FFmpeg-only engine', async ({ page }) => {
-    test.setTimeout(180_000)
-    await page.goto('/utils/mp4-gif-studio')
-    await page.locator('#mp4-gif-studio-upload').setInputFiles(createAnimatedGif())
-
-    await expect(page.getByText('Ready to edit')).toBeVisible({ timeout: 150_000 })
-    await page.locator('#studio-auto-download').uncheck()
-    await page.getByText('Advanced settings').click()
-    await page.locator('#studio-encoder-engine').click()
-    await page.getByRole('option', { name: /FFmpeg \(WebAssembly\) only/ }).click()
-    await page.getByTestId('studio-export-button').click()
-
-    await expect(page.getByTestId('studio-result')).toBeVisible({ timeout: 150_000 })
-    await expect(page.getByTestId('studio-result-engine')).toContainText('FFmpeg (WebAssembly)')
-    await expect(page.getByTestId('studio-result')).toContainText('64 × 48')
-    await expect(page.getByTestId('studio-webm-fallback')).toBeVisible()
-    await expect(page.getByTestId('studio-result').getByRole('link', { name: 'Download' }))
-      .toHaveAttribute('download', 'animated-color-edited.webm')
-  })
-
-  test('defaults to the auto preset and forces FFmpeg for an explicit preset', async ({ page }) => {
+  test('offers no encoder engine, preset or FFmpeg command options', async ({ page }) => {
     test.setTimeout(180_000)
     await page.goto('/utils/mp4-gif-studio')
     await page.locator('#mp4-gif-studio-upload').setInputFiles(createAnimatedGif())
 
     await expect(page.getByText('Ready to edit')).toBeVisible({ timeout: 150_000 })
     await page.getByText('Advanced settings').click()
-    const command = page.getByTestId('studio-ffmpeg-command')
-    await expect(page.locator('#studio-preset')).toContainText('Auto (fastest available)')
-    await expect(command).toContainText('-preset ultrafast')
-
-    await page.locator('#studio-auto-download').uncheck()
-    await page.locator('#studio-preset').click()
-    await page.getByRole('option', { name: 'Medium' }).click()
-    await expect(command).toContainText('-preset medium')
-    await page.getByTestId('studio-export-button').click()
-
-    await expect(page.getByTestId('studio-result')).toBeVisible({ timeout: 150_000 })
-    await expect(page.getByTestId('studio-result-engine')).toContainText('FFmpeg (WebAssembly)')
+    await expect(page.locator('#studio-mp4-crf')).toHaveValue('24')
+    await expect(page.locator('#studio-encoder-engine')).toHaveCount(0)
+    await expect(page.locator('#studio-preset')).toHaveCount(0)
+    await expect(page.getByTestId('studio-ffmpeg-command')).toHaveCount(0)
   })
 })
 
@@ -145,19 +117,13 @@ test.describe('MP4, GIF Studio layout', () => {
 
     // Fine-tune crop and advanced settings start collapsed.
     await expect(page.locator('#studio-crop-x')).toBeHidden()
-    await expect(page.locator('#studio-encoder-engine')).toBeHidden()
-    await expect(page.getByTestId('studio-ffmpeg-command')).toBeHidden()
+    await expect(page.locator('#studio-mp4-crf')).toBeHidden()
 
     await page.getByText('Fine-tune crop').click()
     await expect(page.locator('#studio-crop-x')).toBeVisible()
 
     await page.getByText('Advanced settings').click()
-    await expect(page.locator('#studio-encoder-engine')).toBeVisible()
-    // The FFmpeg command is the last thing in the advanced section.
-    const advanced = page.getByTestId('studio-advanced')
-    await expect(advanced.getByTestId('studio-ffmpeg-command')).toBeVisible()
-    const lastBlock = advanced.locator(':scope > div > *').last()
-    await expect(lastBlock.getByTestId('studio-ffmpeg-command')).toBeVisible()
+    await expect(page.locator('#studio-mp4-crf')).toBeVisible()
 
     // The export bar stays pinned to the bottom of the viewport while scrolling.
     const exportBar = page.getByTestId('studio-export-bar')

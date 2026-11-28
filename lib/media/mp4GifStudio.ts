@@ -13,9 +13,6 @@ export type StudioOutputFormat = "mp4" | "gif" | "webp" | "ogg";
 /** Fixed Opus bitrate for the audio-only Ogg export. */
 export const OGG_AUDIO_BITRATE_KBPS = 128;
 export type StudioMp4FrameRate = "source" | 24 | 30 | 60;
-export type StudioFfmpegMp4Preset = "ultrafast" | "veryfast" | "medium" | "slow" | "veryslow";
-/** "auto" picks the fastest method: browser WebCodecs first, then FFmpeg ultrafast. */
-export type StudioMp4Preset = "auto" | StudioFfmpegMp4Preset;
 export type StudioMp4RateControl = "bitrate" | "quality";
 export type StudioGifDither = "none" | "bayer" | "floyd_steinberg" | "sierra2_4a";
 
@@ -31,7 +28,6 @@ export type StudioMp4Options = {
   videoBitrateKbps: number;
   crf: number;
   frameRate: StudioMp4FrameRate;
-  preset: StudioMp4Preset;
   includeAudio: boolean;
   audioBitrateKbps: number;
 };
@@ -84,12 +80,6 @@ export type StudioOutputGeometry = {
   width: number;
   height: number;
 };
-
-/**
- * "wasm" builds arguments for the royalty-free in-browser core (MP4 output becomes WebM with
- * VP9 + Opus); "native" builds the command shown for a regular FFmpeg install (H.264 + AAC MP4).
- */
-export type StudioCommandTarget = "wasm" | "native";
 
 export type StudioExportPlan = {
   args: string[];
@@ -188,7 +178,11 @@ function isDecodableStream(stream: ProbeStream): boolean {
     : FFMPEG_VIDEO_DECODERS.has(stream.codec_name);
 }
 
-export function parseStudioProbe(raw: string): StudioMediaMetadata {
+/**
+ * `fallbackDuration` covers files without a duration in their header (MediaRecorder WebM), where
+ * the browser has already measured it by scanning the file.
+ */
+export function parseStudioProbe(raw: string, fallbackDuration?: number): StudioMediaMetadata {
   let document: ProbeDocument;
 
   try {
@@ -227,7 +221,7 @@ export function parseStudioProbe(raw: string): StudioMediaMetadata {
   const videoStreamIndex = readStreamIndex(videoStream.index);
   const streamDuration = readPositiveNumber(videoStream.duration);
   const formatDuration = readPositiveNumber(document.format?.duration);
-  const duration = streamDuration ?? formatDuration;
+  const duration = streamDuration ?? formatDuration ?? readPositiveNumber(fallbackDuration);
 
   if (
     sourceWidth === null ||
@@ -314,8 +308,7 @@ export function buildStudioExportPlan(
   metadata: StudioMediaMetadata,
   settings: StudioSettings,
   input: string,
-  output: string,
-  target: StudioCommandTarget = "wasm"
+  output: string
 ): StudioExportPlan {
   const transform = buildStudioTransform(metadata, settings);
   let args: string[];
@@ -333,12 +326,9 @@ export function buildStudioExportPlan(
       break;
     case "mp4":
     default:
-      if (target === "native") {
-        args = buildMp4ExportArgs(metadata, transform, input, output);
-      } else {
-        args = buildWebmExportArgs(metadata, transform, input, output);
-        extension = "webm";
-      }
+      // The royalty-free core has no H.264 encoder, so its MP4 fallback is WebM.
+      args = buildWebmExportArgs(metadata, transform, input, output);
+      extension = "webm";
       break;
   }
 
@@ -399,29 +389,15 @@ export function buildStudioMp4TranscodePlan(
   };
 }
 
-/**
- * Rough bitrate that an x264 CRF value tends to land on. Used as the fallback when an encoder
- * cannot do constant-quantizer rate control.
- */
-/** x264 preset FFmpeg should use; "auto" falls back to the fastest one. */
-export function resolveFfmpegMp4Preset(preset: StudioMp4Preset): StudioFfmpegMp4Preset {
-  return preset === "auto" ? "ultrafast" : preset;
-}
-
-/** libvpx-vp9 deadline and speed that roughly match each x264 preset's speed/quality trade-off. */
-const VP9_SPEEDS: Record<StudioFfmpegMp4Preset, { deadline: "realtime" | "good"; cpuUsed: number }> = {
-  ultrafast: { deadline: "realtime", cpuUsed: 8 },
-  veryfast: { deadline: "realtime", cpuUsed: 6 },
-  medium: { deadline: "good", cpuUsed: 4 },
-  slow: { deadline: "good", cpuUsed: 2 },
-  veryslow: { deadline: "good", cpuUsed: 1 },
-};
-
 /** Maps an x264-style CRF (0-51) onto libvpx's 0-63 quality scale. */
 export function toVp9Crf(crf: number): number {
   return Math.round((clamp(crf, 0, 51) * 63) / 51);
 }
 
+/**
+ * Rough bitrate that an x264 CRF value tends to land on. Used as the fallback when an encoder
+ * cannot do constant-quantizer rate control.
+ */
 export function estimateCrfBitrateKbps(
   geometry: StudioOutputGeometry,
   frameRate: number,
@@ -506,77 +482,6 @@ export function estimateStudioPeakMemoryBytes(
   return Math.ceil(coreAndRuntime + inputCopies + workingFrames + outputCopies);
 }
 
-function buildMp4ExportArgs(
-  metadata: StudioMediaMetadata,
-  transform: StudioTransform,
-  input: string,
-  output: string
-): string[] {
-  const { snapshot } = transform;
-  const videoLabel = "[studio_v]";
-  const audioStreamIndex = readStreamIndex(metadata.audioStreamIndex);
-  const includeAudio =
-    snapshot.mp4.includeAudio && metadata.hasAudio && audioStreamIndex !== null;
-  const filterParts = [
-    `${streamSpecifier(metadata.videoStreamIndex)}${buildVideoFilter(transform, snapshot.mp4.frameRate)}${videoLabel}`,
-  ];
-
-  if (includeAudio) {
-    filterParts.push(
-      `${streamSpecifier(audioStreamIndex as number)}atrim=start=${formatNumber(
-        snapshot.trimStart
-      )}:end=${formatNumber(snapshot.trimEnd)},asetpts=PTS-STARTPTS,${buildAtempoFilter(
-        snapshot.speed
-      )}[studio_a]`
-    );
-  }
-
-  const videoBitrate = snapshot.mp4.videoBitrateKbps;
-  const args = [
-    "-y",
-    "-i",
-    input,
-    "-filter_complex",
-    filterParts.join(";"),
-    "-map",
-    videoLabel,
-    "-c:v",
-    "libx264",
-  ];
-
-  if (snapshot.mp4.rateControl === "quality") {
-    args.push("-crf", `${snapshot.mp4.crf}`);
-  } else {
-    args.push(
-      "-b:v",
-      `${videoBitrate}k`,
-      "-maxrate",
-      `${videoBitrate}k`,
-      "-bufsize",
-      `${videoBitrate * 2}k`
-    );
-  }
-
-  args.push("-preset", resolveFfmpegMp4Preset(snapshot.mp4.preset), "-pix_fmt", "yuv420p");
-
-  if (includeAudio) {
-    args.push(
-      "-map",
-      "[studio_a]",
-      "-c:a",
-      "aac",
-      "-b:a",
-      `${snapshot.mp4.audioBitrateKbps}k`,
-      "-shortest"
-    );
-  } else {
-    args.push("-an");
-  }
-
-  args.push("-movflags", "+faststart", "-f", "mp4", output);
-  return args;
-}
-
 /** Royalty-free fallback for MP4: VP9 + Opus in WebM, used by the in-browser FFmpeg core. */
 function buildWebmExportArgs(
   metadata: StudioMediaMetadata,
@@ -603,7 +508,6 @@ function buildWebmExportArgs(
     );
   }
 
-  const speed = VP9_SPEEDS[resolveFfmpegMp4Preset(snapshot.mp4.preset)];
   const videoBitrate = snapshot.mp4.videoBitrateKbps;
   const args = [
     "-y",
@@ -615,10 +519,11 @@ function buildWebmExportArgs(
     videoLabel,
     "-c:v",
     "libvpx-vp9",
+    // The fastest libvpx mode; WebM is only the fallback when the browser cannot encode MP4.
     "-deadline",
-    speed.deadline,
+    "realtime",
     "-cpu-used",
-    `${speed.cpuUsed}`,
+    "8",
   ];
 
   if (snapshot.mp4.rateControl === "quality") {
@@ -872,18 +777,17 @@ function normalizeSettings(
     mp4: {
       rateControl: isStudioMp4RateControl(settings?.mp4?.rateControl)
         ? settings.mp4.rateControl
-        : "bitrate",
+        : "quality",
       videoBitrateKbps: clampInteger(
         settings?.mp4?.videoBitrateKbps,
         MIN_VIDEO_BITRATE_KBPS,
         MAX_VIDEO_BITRATE_KBPS,
         2_500
       ),
-      crf: clampInteger(settings?.mp4?.crf, 0, 51, 23),
+      crf: clampInteger(settings?.mp4?.crf, 0, 51, 24),
       frameRate: isStudioMp4FrameRate(settings?.mp4?.frameRate)
         ? settings.mp4.frameRate
         : "source",
-      preset: isStudioMp4Preset(settings?.mp4?.preset) ? settings.mp4.preset : "auto",
       includeAudio: settings?.mp4?.includeAudio === true,
       audioBitrateKbps: clampInteger(
         settings?.mp4?.audioBitrateKbps,
@@ -1058,17 +962,6 @@ function isStudioOutputFormat(value: unknown): value is StudioOutputFormat {
 
 function isStudioMp4FrameRate(value: unknown): value is StudioMp4FrameRate {
   return value === "source" || value === 24 || value === 30 || value === 60;
-}
-
-function isStudioMp4Preset(value: unknown): value is StudioMp4Preset {
-  return (
-    value === "auto" ||
-    value === "ultrafast" ||
-    value === "veryfast" ||
-    value === "medium" ||
-    value === "slow" ||
-    value === "veryslow"
-  );
 }
 
 function isStudioMp4RateControl(value: unknown): value is StudioMp4RateControl {

@@ -341,14 +341,6 @@
             "estimatedMemory": "推定ピークメモリ",
             "frameRate": "フレームレート",
             "sourceFrameRate": "元のフレームレート",
-            "encodingPreset": "エンコードプリセット",
-            "presetAuto": "自動 (最速の方法)",
-            "presetUltrafast": "超高速",
-            "presetVeryfast": "非常に高速",
-            "presetMedium": "標準",
-            "presetSlow": "低速",
-            "presetVeryslow": "非常に低速",
-            "ffmpegCommandRecommended": "FFmpegコマンド推奨",
             "includeAudio": "音声を含める",
             "audioBitrate": "音声ビットレート",
             "colorCount": "色数",
@@ -371,15 +363,9 @@
             "lossless": "ロスレス",
             "exportButton": "ファイルを書き出す",
             "autoDownload": "書き出し完了後に自動でダウンロード",
-            "presetFfmpegOnly": "プリセットを指定すると常に FFmpeg でエンコードし、ロイヤリティフリーの WebM (VP9 + Opus) で書き出します。自動はブラウザーの MP4 エンコーダーを先に試します。",
             "memoryBrowserHint": "この上限は FFmpeg に切り替わった場合のみ適用されます。まずブラウザーのエンコーダーを試します。"
           },
           "engine": {
-            "title": "エンコードエンジン",
-            "auto": "自動（ブラウザーのハードウェアアクセラレーションを優先）",
-            "ffmpeg": "FFmpeg (WebAssembly) のみ、WebM 出力",
-            "autoHint": "自動モードはブラウザー内蔵の WebCodecs エンコーダーで MP4 (H.264) を作成し、デバイスが対応していればハードウェアアクセラレーションを使います。ブラウザーが MP4 を作成できない場合は、FFmpeg がロイヤリティフリーの WebM (VP9 + Opus) で書き出します。GIF と WebP は常に FFmpeg を使います。",
-            "unavailableHint": "このブラウザーは WebCodecs に対応していないため、MP4 の代わりに FFmpeg がロイヤリティフリーの WebM (VP9 + Opus) で書き出します。",
             "usedLabel": "エンコーダー",
             "resultBrowserHardware": "ブラウザー WebCodecs（ハードウェアアクセラレーション）",
             "resultBrowser": "ブラウザー WebCodecs",
@@ -391,13 +377,6 @@
             "download": "ダウンロード",
             "previewAlt": "書き出したメディアのプレビュー",
             "webmFallback": "このブラウザーは MP4 (H.264) をエンコードできないため、ロイヤリティフリーの WebM (VP9 + Opus) で書き出しました。"
-          },
-          "command": {
-            "title": "FFmpegコマンド",
-            "description": "より高速に処理するには、同じ編集をネイティブの FFmpeg で実行してください (H.264 + AAC MP4)。",
-            "copy": "FFmpegコマンドをコピー",
-            "copied": "コマンドをコピーしました。",
-            "hint": "元ファイルを現在のフォルダーに置き、このコマンドをターミナルに貼り付けてください。"
           }
         }
       },
