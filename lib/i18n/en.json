@@ -450,7 +450,11 @@
               "bottom": "Bottom resize handle",
               "bottomLeft": "Bottom-left resize handle",
               "left": "Left resize handle"
-            }
+            },
+            "fineTune": "Fine-tune crop"
+          },
+          "advanced": {
+            "title": "Advanced settings"
           },
           "export": {
             "title": "Export",

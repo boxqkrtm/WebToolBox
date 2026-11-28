@@ -97,6 +97,7 @@ test.describe('MP4, GIF Studio', () => {
 
     await expect(page.getByText('Ready to edit')).toBeVisible({ timeout: 150_000 })
     await page.locator('#studio-auto-download').uncheck()
+    await page.getByText('Advanced settings').click()
     await page.locator('#studio-encoder-engine').click()
     await page.getByRole('option', { name: 'FFmpeg (WebAssembly) only' }).click()
     await page.getByTestId('studio-export-button').click()
@@ -112,7 +113,8 @@ test.describe('MP4, GIF Studio', () => {
     await page.locator('#mp4-gif-studio-upload').setInputFiles(createAnimatedGif())
 
     await expect(page.getByText('Ready to edit')).toBeVisible({ timeout: 150_000 })
-    const command = page.locator('#studio-command-heading').locator('xpath=../..').locator('code')
+    await page.getByText('Advanced settings').click()
+    const command = page.getByTestId('studio-ffmpeg-command')
     await expect(page.locator('#studio-preset')).toContainText('Auto (fastest available)')
     await expect(command).toContainText('-preset ultrafast')
 
@@ -124,5 +126,47 @@ test.describe('MP4, GIF Studio', () => {
 
     await expect(page.getByTestId('studio-result')).toBeVisible({ timeout: 150_000 })
     await expect(page.getByTestId('studio-result-engine')).toContainText('FFmpeg (WebAssembly)')
+  })
+})
+
+test.describe('MP4, GIF Studio layout', () => {
+  test.use({ colorScheme: 'light', locale: 'en-US' })
+
+  test('keeps crop fine-tuning and encoding settings collapsed and export pinned', async ({ page }) => {
+    test.setTimeout(180_000)
+    await page.goto('/utils/mp4-gif-studio')
+    await expect(page.getByTestId('studio-export-bar')).toHaveCount(0)
+
+    await page.locator('#mp4-gif-studio-upload').setInputFiles(createAnimatedGif())
+    await expect(page.getByText('Ready to edit')).toBeVisible({ timeout: 150_000 })
+
+    // Fine-tune crop and advanced settings start collapsed.
+    await expect(page.locator('#studio-crop-x')).toBeHidden()
+    await expect(page.locator('#studio-encoder-engine')).toBeHidden()
+    await expect(page.getByTestId('studio-ffmpeg-command')).toBeHidden()
+
+    await page.getByText('Fine-tune crop').click()
+    await expect(page.locator('#studio-crop-x')).toBeVisible()
+
+    await page.getByText('Advanced settings').click()
+    await expect(page.locator('#studio-encoder-engine')).toBeVisible()
+    // The FFmpeg command is the last thing in the advanced section.
+    const advanced = page.getByTestId('studio-advanced')
+    await expect(advanced.getByTestId('studio-ffmpeg-command')).toBeVisible()
+    const lastBlock = advanced.locator(':scope > div > *').last()
+    await expect(lastBlock.getByTestId('studio-ffmpeg-command')).toBeVisible()
+
+    // The export bar stays pinned to the bottom of the viewport while scrolling.
+    const exportBar = page.getByTestId('studio-export-bar')
+    await expect(exportBar).toHaveCSS('position', 'fixed')
+    const viewportHeight = page.viewportSize()!.height
+    for (const scrollY of [0, 10_000]) {
+      await page.evaluate((y) => window.scrollTo(0, y), scrollY)
+      const box = await exportBar.boundingBox()
+      expect(Math.round(box!.y + box!.height)).toBe(viewportHeight)
+    }
+    await expect(exportBar.getByTestId('studio-export-button')).toBeVisible()
+    await exportBar.getByText('GIF', { exact: true }).click()
+    await expect(page.getByTestId('studio-export-button')).toHaveText(/GIF$/)
   })
 })

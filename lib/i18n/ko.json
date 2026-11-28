@@ -315,7 +315,11 @@
               "bottom": "아래쪽 크기 조절점",
               "bottomLeft": "왼쪽 아래 크기 조절점",
               "left": "왼쪽 크기 조절점"
-            }
+            },
+            "fineTune": "화면 자르기 미세조정"
+          },
+          "advanced": {
+            "title": "고급 설정"
           },
           "export": {
             "title": "내보내기",

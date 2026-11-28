@@ -315,7 +315,11 @@
               "bottom": "底部调整大小控制点",
               "bottomLeft": "左下调整大小控制点",
               "left": "左侧调整大小控制点"
-            }
+            },
+            "fineTune": "裁剪微调"
+          },
+          "advanced": {
+            "title": "高级设置"
           },
           "export": {
             "title": "导出",
