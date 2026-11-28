@@ -22,7 +22,7 @@
     "licenses": {
       "title": "开源许可证",
       "description": "WebToolBox 使用以下开源软件构建。",
-      "runtimeNote": "FFmpeg 和 Gifsicle 在运行时从 jsDelivr CDN 获取，并以 WebAssembly 形式完全在浏览器中运行，文件不会离开您的设备。",
+      "runtimeNote": "FFmpeg 和 Gifsicle 由本站直接提供，并以 WebAssembly 形式完全在浏览器中运行，文件不会离开您的设备。",
       "licenseLabel": "许可证",
       "websiteLabel": "网站",
       "sourceLabel": "源代码"

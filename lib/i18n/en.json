@@ -22,7 +22,7 @@
     "licenses": {
       "title": "Open Source Licenses",
       "description": "WebToolBox is built with the following open source software.",
-      "runtimeNote": "FFmpeg and Gifsicle are fetched at runtime from the jsDelivr CDN and run entirely in your browser as WebAssembly. Your files never leave your device.",
+      "runtimeNote": "FFmpeg and Gifsicle are served from this site and run entirely in your browser as WebAssembly. Your files never leave your device.",
       "licenseLabel": "License",
       "websiteLabel": "Website",
       "sourceLabel": "Source code"

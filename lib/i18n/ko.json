@@ -22,7 +22,7 @@
     "licenses": {
       "title": "오픈소스 라이선스",
       "description": "WebToolBox는 다음 오픈소스 소프트웨어로 만들어졌습니다.",
-      "runtimeNote": "FFmpeg와 Gifsicle은 jsDelivr CDN에서 런타임에 받아 브라우저 내에서 WebAssembly로 실행됩니다. 파일은 기기 밖으로 전송되지 않습니다.",
+      "runtimeNote": "FFmpeg와 Gifsicle은 이 사이트에서 직접 제공하며 브라우저 안에서 WebAssembly로 실행됩니다. 파일은 기기 밖으로 전송되지 않습니다.",
       "licenseLabel": "라이선스",
       "websiteLabel": "웹사이트",
       "sourceLabel": "소스 코드"
