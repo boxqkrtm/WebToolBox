@@ -1293,7 +1293,7 @@ export default function Mp4GifStudioPage() {
                   className="hidden"
                 />
               )}
-              <div className="overflow-hidden rounded-xl bg-zinc-950 p-3 sm:p-5">
+              <div className="overflow-hidden rounded-xl bg-zinc-950 p-6">
                 {sourceFile && !metadata ? (
                   <div className="flex aspect-video items-center justify-center text-zinc-300">
                     <LoaderCircle className="mr-3 h-5 w-5 animate-spin" aria-hidden="true" />

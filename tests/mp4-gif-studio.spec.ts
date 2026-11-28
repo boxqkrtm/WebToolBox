@@ -168,3 +168,24 @@ test.describe('MP4, GIF Studio layout', () => {
     expect(Math.max(download!.y + download!.height, lastCard!.y)).toBeLessThanOrEqual(barBox!.y)
   })
 })
+
+test.describe('MP4, GIF Studio crop on touch screens', () => {
+  test.use({ colorScheme: 'light', locale: 'en-US', viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  test('blocks scrolling over the preview and keeps edge handles fully tappable', async ({ page }) => {
+    test.setTimeout(180_000)
+    await page.goto('/utils/mp4-gif-studio')
+    await page.locator('#mp4-gif-studio-upload').setInputFiles(createAnimatedGif())
+    await expect(page.getByText('Ready to edit')).toBeVisible({ timeout: 150_000 })
+
+    const overlay = page.getByTestId('crop-overlay')
+    await expect(overlay).toHaveCSS('touch-action', 'none')
+
+    // With the default full-frame crop the handles sit on the stage edges; none may be clipped.
+    const stage = await overlay.locator('xpath=ancestor::div[contains(@class, "bg-zinc-950")]').boundingBox()
+    const handle = await page.getByRole('button', { name: 'Top-left resize handle' }).boundingBox()
+    expect(handle!.width).toBeGreaterThanOrEqual(44)
+    expect(handle!.x).toBeGreaterThanOrEqual(stage!.x)
+    expect(handle!.y).toBeGreaterThanOrEqual(stage!.y)
+  })
+})
