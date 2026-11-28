@@ -329,6 +329,8 @@
             "mp4Description": "音声を含められる動画再生向けの形式です。",
             "gifDescription": "音声なしで幅広く対応しているアニメーション形式です。",
             "webpDescription": "音声なしで容量を抑えられるアニメーション画像形式です。",
+            "oggDescription": "音声のみ: トリミングと速度を適用した音声を Opus (128 kbps) の Ogg ファイルとして書き出します。エンコーダー設定は固定で、切り抜きとサイズは適用されません。",
+            "oggAudioOnly": "音声のみ (音声付きの元ファイルが必要)",
             "videoBitrate": "動画ビットレート",
             "rateControl": "レート制御",
             "rateControlBitrate": "ビットレート",

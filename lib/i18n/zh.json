@@ -329,6 +329,8 @@
             "mp4Description": "适合视频播放，并可包含音频。",
             "gifDescription": "兼容性广泛的无音频动画格式。",
             "webpDescription": "体积较小的无音频动态图片格式。",
+            "oggDescription": "仅音频：将裁剪并调整速度后的音频导出为 Opus (128 kbps) Ogg 文件。编码设置固定，画面裁剪和缩放不适用。",
+            "oggAudioOnly": "仅音频（需要带音频的源文件）",
             "videoBitrate": "视频比特率",
             "rateControl": "码率控制",
             "rateControlBitrate": "比特率",

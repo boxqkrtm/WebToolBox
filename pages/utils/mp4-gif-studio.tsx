@@ -306,6 +306,7 @@ function getBaseName(fileName: string) {
 function getOutputMimeType(format: StudioOutputFormat) {
   if (format === 'mp4') return 'video/mp4'
   if (format === 'gif') return 'image/gif'
+  if (format === 'ogg') return 'audio/ogg'
   return 'image/webp'
 }
 
@@ -985,7 +986,7 @@ export default function Mp4GifStudioPage() {
   )
 
   const handleFormatChange = useCallback((value: string) => {
-    if (value === 'mp4' || value === 'gif' || value === 'webp') {
+    if (value === 'mp4' || value === 'gif' || value === 'webp' || value === 'ogg') {
       setFormat(value)
     }
   }, [])
@@ -2154,7 +2155,11 @@ export default function Mp4GifStudioPage() {
                 {t('common.tools.mp4GifStudio.page.result.title')}
               </CardTitle>
               <CardDescription>
-                {result.geometry.width} × {result.geometry.height} ·{' '}
+                {result.format !== 'ogg' && (
+                  <>
+                    {result.geometry.width} × {result.geometry.height} ·{' '}
+                  </>
+                )}
                 {formatStudioTime(result.effectiveDuration)} ·{' '}
                 {formatStudioBytes(result.size)}
               </CardDescription>
@@ -2166,7 +2171,14 @@ export default function Mp4GifStudioPage() {
             </CardHeader>
             <CardContent className="grid gap-5 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
               <div className="overflow-hidden rounded-lg border bg-zinc-950 p-3">
-                {result.format === 'mp4' ? (
+                {result.format === 'ogg' ? (
+                  <audio
+                    src={resultUrl}
+                    controls
+                    aria-label={t('common.tools.mp4GifStudio.page.result.previewAlt')}
+                    className="w-full"
+                  />
+                ) : result.format === 'mp4' ? (
                   <video
                     src={resultUrl}
                     controls
@@ -2225,27 +2237,39 @@ export default function Mp4GifStudioPage() {
                 <RadioGroup
                   value={format}
                   onValueChange={handleFormatChange}
-                  className="grid grid-cols-3 gap-1.5"
+                  className="grid grid-cols-4 gap-1.5"
                   aria-label={t('common.tools.mp4GifStudio.page.export.outputFormat')}
                 >
-                  {(['mp4', 'gif', 'webp'] as const).map((option) => (
+                  {(['mp4', 'gif', 'webp', 'ogg'] as const).map((option) => {
+                    // Ogg is audio only, so it needs a source with an audio track.
+                    const unavailable = option === 'ogg' && !metadata?.hasAudio
+                    return (
                     <Label
                       key={option}
                       htmlFor={`studio-format-${option}`}
-                      className={`flex cursor-pointer items-center justify-center rounded-md border px-3 py-2 text-sm font-semibold transition-colors ${
-                        format === option
-                          ? 'border-primary bg-primary/10 text-primary'
-                          : 'hover:bg-muted'
+                      title={
+                        option === 'ogg'
+                          ? t('common.tools.mp4GifStudio.page.export.oggAudioOnly')
+                          : undefined
+                      }
+                      className={`flex items-center justify-center rounded-md border px-3 py-2 text-sm font-semibold transition-colors ${
+                        unavailable
+                          ? 'cursor-not-allowed opacity-50'
+                          : format === option
+                            ? 'cursor-pointer border-primary bg-primary/10 text-primary'
+                            : 'cursor-pointer hover:bg-muted'
                       }`}
                     >
                       <RadioGroupItem
                         id={`studio-format-${option}`}
                         value={option}
+                        disabled={unavailable}
                         className="sr-only"
                       />
                       {option.toUpperCase()}
                     </Label>
-                  ))}
+                    )
+                  })}
                 </RadioGroup>
               </fieldset>
               <div className="flex items-center gap-2">

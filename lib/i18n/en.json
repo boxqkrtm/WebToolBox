@@ -464,6 +464,8 @@
             "mp4Description": "Best for video playback with optional audio.",
             "gifDescription": "Widely supported animation without audio.",
             "webpDescription": "Compact animated image without audio.",
+            "oggDescription": "Audio only: the trimmed, speed-adjusted audio as Opus (128 kbps) in an Ogg file. Encoder settings are fixed. Crop and scale do not apply.",
+            "oggAudioOnly": "Audio only (needs a source with audio)",
             "videoBitrate": "Video bitrate",
             "rateControl": "Rate control",
             "rateControlBitrate": "Bitrate",

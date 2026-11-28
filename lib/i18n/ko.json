@@ -329,6 +329,8 @@
             "mp4Description": "오디오를 포함할 수 있는 동영상 재생용 형식입니다.",
             "gifDescription": "오디오 없이 널리 지원되는 애니메이션 형식입니다.",
             "webpDescription": "오디오 없이 용량이 작은 애니메이션 이미지 형식입니다.",
+            "oggDescription": "오디오만 내보냅니다. 자르기와 속도를 적용한 오디오를 Opus(128 kbps) Ogg 파일로 만듭니다. 인코더 설정은 고정이며 화면 자르기와 크기는 적용되지 않습니다.",
+            "oggAudioOnly": "오디오만 (오디오가 있는 원본 필요)",
             "videoBitrate": "비디오 비트레이트",
             "rateControl": "용량 및 품질 제어",
             "rateControlBitrate": "비트레이트",

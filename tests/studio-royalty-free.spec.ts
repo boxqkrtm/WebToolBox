@@ -91,6 +91,56 @@ test.describe('MP4, GIF Studio royalty-free pipeline', () => {
     expect(codecs).toEqual({ type: 'video/webm', vp9: true, opus: true })
   })
 
+  test('exports only the audio as Opus in Ogg with fixed settings', async ({ page }) => {
+    test.setTimeout(180_000)
+    await loadH264Source(page)
+
+    await page.locator('label[for="studio-format-ogg"]').click()
+    await page.getByText('Advanced settings').click()
+    await expect(page.getByTestId('studio-advanced')).toContainText('Encoder settings are fixed')
+    await expect(page.getByTestId('studio-ffmpeg-command')).toContainText('-c:a libopus -b:a 128k -vn -f ogg')
+    await page.getByTestId('studio-export-button').click()
+
+    const result = page.getByTestId('studio-result')
+    await expect(result).toBeVisible({ timeout: 150_000 })
+    await expect(result.locator('audio')).toBeVisible()
+    await expect(result.locator('video, img')).toHaveCount(0)
+    await expect(result).not.toContainText('×')
+    await expect(result.getByRole('link', { name: 'Download' })).toHaveAttribute(
+      'download',
+      'h264-aac-edited.ogg'
+    )
+
+    const file = await result.locator('audio').evaluate(async (audio: HTMLAudioElement) => {
+      const blob = await (await fetch(audio.src)).blob()
+      const bytes = new Uint8Array(await blob.arrayBuffer())
+      const text = Array.from(bytes.slice(0, 200), (byte) => String.fromCharCode(byte)).join('')
+      return {
+        type: blob.type,
+        ogg: text.startsWith('OggS'),
+        opus: text.includes('OpusHead'),
+        duration: await new Promise<number>((resolve) => {
+          if (audio.readyState >= 1) resolve(audio.duration)
+          else audio.addEventListener('loadedmetadata', () => resolve(audio.duration), { once: true })
+        }),
+      }
+    })
+    expect(file).toMatchObject({ type: 'audio/ogg', ogg: true, opus: true })
+    expect(file.duration).toBeGreaterThan(1.5)
+    expect(file.duration).toBeLessThan(2.5)
+  })
+
+  test('disables Ogg output for a source without audio', async ({ page }) => {
+    test.setTimeout(120_000)
+    await page.goto('/utils/mp4-gif-studio')
+    await page.locator('#mp4-gif-studio-upload').setInputFiles(createAnimatedWebp())
+    await expect(page.getByText('Ready to edit')).toBeVisible({ timeout: 100_000 })
+
+    await expect(page.locator('#studio-format-ogg')).toBeDisabled()
+    await page.locator('label[for="studio-format-ogg"]').click({ force: true })
+    await expect(page.locator('#studio-format-mp4')).toBeChecked()
+  })
+
   test('keeps H.264 + AAC in the native FFmpeg command', async ({ page }) => {
     test.setTimeout(120_000)
     await loadH264Source(page)

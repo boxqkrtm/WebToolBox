@@ -7,7 +7,11 @@ export const FFMPEG_CORE_BASE_URL = "/ffmpeg";
 export const MAX_SOURCE_BYTES = 500 * 1024 * 1024;
 export const MAX_ESTIMATED_MEMORY_BYTES = 1024 * 1024 * 1024;
 
-export type StudioOutputFormat = "mp4" | "gif" | "webp";
+/** "ogg" is audio only (Opus, fixed settings). */
+export type StudioOutputFormat = "mp4" | "gif" | "webp" | "ogg";
+
+/** Fixed Opus bitrate for the audio-only Ogg export. */
+export const OGG_AUDIO_BITRATE_KBPS = 128;
 export type StudioMp4FrameRate = "source" | 24 | 30 | 60;
 export type StudioFfmpegMp4Preset = "ultrafast" | "veryfast" | "medium" | "slow" | "veryslow";
 /** "auto" picks the fastest method: browser WebCodecs first, then FFmpeg ultrafast. */
@@ -90,8 +94,8 @@ export type StudioCommandTarget = "wasm" | "native";
 export type StudioExportPlan = {
   args: string[];
   format: StudioOutputFormat;
-  extension: "mp4" | "webm" | "gif" | "webp";
-  mimeType: "video/mp4" | "video/webm" | "image/gif" | "image/webp";
+  extension: "mp4" | "webm" | "gif" | "webp" | "ogg";
+  mimeType: "video/mp4" | "video/webm" | "image/gif" | "image/webp" | "audio/ogg";
   geometry: StudioOutputGeometry;
   effectiveDuration: number;
 };
@@ -153,6 +157,7 @@ const MIME_TYPES: Record<StudioExportPlan["extension"], StudioExportPlan["mimeTy
   webm: "video/webm",
   gif: "image/gif",
   webp: "image/webp",
+  ogg: "audio/ogg",
 };
 
 export function buildStudioProbeCommand(input: string, output: string): string[] {
@@ -323,6 +328,9 @@ export function buildStudioExportPlan(
     case "webp":
       args = buildWebpExportArgs(metadata, transform, input, output);
       break;
+    case "ogg":
+      args = buildOggExportArgs(metadata, transform, input, output);
+      break;
     case "mp4":
     default:
       if (target === "native") {
@@ -474,6 +482,13 @@ export function estimateStudioPeakMemoryBytes(
   const frameCount = Math.ceil(transform.effectiveDuration * frameRate);
   const workingFrames = pixels * 4 * (transform.snapshot.format === "gif" ? 12 : 8);
 
+  const coreAndRuntime = 256 * 1024 * 1024;
+  const inputCopies = Math.max(0, sourceBytes) * 2.2;
+  if (transform.snapshot.format === "ogg") {
+    const audioBytes = (transform.effectiveDuration * OGG_AUDIO_BITRATE_KBPS * 1000) / 8;
+    return Math.ceil(coreAndRuntime + inputCopies + audioBytes * 2.5);
+  }
+
   let estimatedOutputBytes: number;
   if (transform.snapshot.format === "mp4") {
     estimatedOutputBytes = estimateMp4Bytes(metadata, settings);
@@ -487,8 +502,6 @@ export function estimateStudioPeakMemoryBytes(
     estimatedOutputBytes = pixels * frameCount * bytesPerPixel;
   }
 
-  const coreAndRuntime = 256 * 1024 * 1024;
-  const inputCopies = Math.max(0, sourceBytes) * 2.2;
   const outputCopies = estimatedOutputBytes * 2.5;
   return Math.ceil(coreAndRuntime + inputCopies + workingFrames + outputCopies);
 }
@@ -679,6 +692,42 @@ function buildGifExportArgs(
     "-an",
     "-f",
     "gif",
+    output,
+  ];
+}
+
+/** Audio only: the trimmed, speed-adjusted track as Opus in Ogg, with fixed encoder settings. */
+function buildOggExportArgs(
+  metadata: StudioMediaMetadata,
+  transform: StudioTransform,
+  input: string,
+  output: string
+): string[] {
+  const audioStreamIndex = readStreamIndex(metadata.audioStreamIndex);
+  if (!metadata.hasAudio || audioStreamIndex === null) {
+    throw new Error("Ogg export needs a source with an audio track.");
+  }
+  const { snapshot } = transform;
+
+  return [
+    "-y",
+    "-i",
+    input,
+    "-filter_complex",
+    `${streamSpecifier(audioStreamIndex)}atrim=start=${formatNumber(
+      snapshot.trimStart
+    )}:end=${formatNumber(snapshot.trimEnd)},asetpts=PTS-STARTPTS,${buildAtempoFilter(
+      snapshot.speed
+    )}[studio_a]`,
+    "-map",
+    "[studio_a]",
+    "-c:a",
+    "libopus",
+    "-b:a",
+    `${OGG_AUDIO_BITRATE_KBPS}k`,
+    "-vn",
+    "-f",
+    "ogg",
     output,
   ];
 }
@@ -1004,7 +1053,7 @@ function formatNumber(value: number): string {
 }
 
 function isStudioOutputFormat(value: unknown): value is StudioOutputFormat {
-  return value === "mp4" || value === "gif" || value === "webp";
+  return value === "mp4" || value === "gif" || value === "webp" || value === "ogg";
 }
 
 function isStudioMp4FrameRate(value: unknown): value is StudioMp4FrameRate {
