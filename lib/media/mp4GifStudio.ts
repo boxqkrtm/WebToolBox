@@ -1,14 +1,18 @@
-export const FFMPEG_CORE_BASE_URL =
-  "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd";
+/**
+ * Self-hosted, royalty-free LGPL FFmpeg core (no H.264/HEVC/AAC code).
+ * Built by scripts/ffmpeg-wasm/build.sh; H.264 and AAC are left to the browser.
+ */
+export const FFMPEG_CORE_BASE_URL = "/ffmpeg";
 
 export const MAX_SOURCE_BYTES = 500 * 1024 * 1024;
 export const MAX_ESTIMATED_MEMORY_BYTES = 1024 * 1024 * 1024;
 
-export type StudioOutputFormat = "mp4" | "gif" | "webp";
+/** "ogg" is audio only (Opus, fixed settings). */
+export type StudioOutputFormat = "mp4" | "gif" | "webp" | "ogg";
+
+/** Fixed Opus bitrate for the audio-only Ogg export. */
+export const OGG_AUDIO_BITRATE_KBPS = 128;
 export type StudioMp4FrameRate = "source" | 24 | 30 | 60;
-export type StudioFfmpegMp4Preset = "ultrafast" | "veryfast" | "medium" | "slow" | "veryslow";
-/** "auto" picks the fastest method: browser WebCodecs first, then FFmpeg ultrafast. */
-export type StudioMp4Preset = "auto" | StudioFfmpegMp4Preset;
 export type StudioMp4RateControl = "bitrate" | "quality";
 export type StudioGifDither = "none" | "bayer" | "floyd_steinberg" | "sierra2_4a";
 
@@ -24,7 +28,6 @@ export type StudioMp4Options = {
   videoBitrateKbps: number;
   crf: number;
   frameRate: StudioMp4FrameRate;
-  preset: StudioMp4Preset;
   includeAudio: boolean;
   audioBitrateKbps: number;
 };
@@ -81,7 +84,8 @@ export type StudioOutputGeometry = {
 export type StudioExportPlan = {
   args: string[];
   format: StudioOutputFormat;
-  mimeType: "video/mp4" | "image/gif" | "image/webp";
+  extension: "mp4" | "webm" | "gif" | "webp" | "ogg";
+  mimeType: "video/mp4" | "video/webm" | "image/gif" | "image/webp" | "audio/ogg";
   geometry: StudioOutputGeometry;
   effectiveDuration: number;
 };
@@ -89,6 +93,7 @@ export type StudioExportPlan = {
 type ProbeStream = {
   index?: unknown;
   codec_type?: unknown;
+  codec_name?: unknown;
   width?: unknown;
   height?: unknown;
   duration?: unknown;
@@ -137,10 +142,12 @@ const MIN_AUDIO_BITRATE_KBPS = 32;
 const MAX_AUDIO_BITRATE_KBPS = 512;
 const NUMBER_PRECISION = 6;
 
-const MIME_TYPES: Record<StudioOutputFormat, StudioExportPlan["mimeType"]> = {
+const MIME_TYPES: Record<StudioExportPlan["extension"], StudioExportPlan["mimeType"]> = {
   mp4: "video/mp4",
+  webm: "video/webm",
   gif: "image/gif",
   webp: "image/webp",
+  ogg: "audio/ogg",
 };
 
 export function buildStudioProbeCommand(input: string, output: string): string[] {
@@ -148,7 +155,7 @@ export function buildStudioProbeCommand(input: string, output: string): string[]
     "-v",
     "error",
     "-show_entries",
-    "format=duration:stream=index,codec_type,width,height,duration,avg_frame_rate,r_frame_rate:stream_tags=rotate:stream_side_data=rotation:stream_disposition=attached_pic",
+    "format=duration:stream=index,codec_type,codec_name,width,height,duration,avg_frame_rate,r_frame_rate:stream_tags=rotate:stream_side_data=rotation:stream_disposition=attached_pic",
     "-of",
     "json",
     input,
@@ -157,7 +164,25 @@ export function buildStudioProbeCommand(input: string, output: string): string[]
   ];
 }
 
-export function parseStudioProbe(raw: string): StudioMediaMetadata {
+/** Decoders compiled into the royalty-free core (scripts/ffmpeg-wasm/components.sh). */
+const FFMPEG_VIDEO_DECODERS = new Set([
+  "vp8", "vp9", "theora", "gif", "webp", "png", "apng", "mjpeg", "bmp", "ffv1", "rawvideo",
+]);
+const FFMPEG_AUDIO_DECODER_PATTERN = /^(opus|vorbis|flac|mp3|pcm_\w+)$/;
+
+/** Streams without a codec name (older probes, tests) are assumed decodable. */
+function isDecodableStream(stream: ProbeStream): boolean {
+  if (typeof stream.codec_name !== "string") return true;
+  return stream.codec_type === "audio"
+    ? FFMPEG_AUDIO_DECODER_PATTERN.test(stream.codec_name)
+    : FFMPEG_VIDEO_DECODERS.has(stream.codec_name);
+}
+
+/**
+ * `fallbackDuration` covers files without a duration in their header (MediaRecorder WebM), where
+ * the browser has already measured it by scanning the file.
+ */
+export function parseStudioProbe(raw: string, fallbackDuration?: number): StudioMediaMetadata {
   let document: ProbeDocument;
 
   try {
@@ -172,7 +197,7 @@ export function parseStudioProbe(raw: string): StudioMediaMetadata {
 
   const streams = document.streams.filter(isProbeStream);
   const videoStream = streams.find((stream) => {
-    if (stream.codec_type !== "video" || isAttachedPicture(stream)) {
+    if (stream.codec_type !== "video" || isAttachedPicture(stream) || !isDecodableStream(stream)) {
       return false;
     }
 
@@ -196,7 +221,7 @@ export function parseStudioProbe(raw: string): StudioMediaMetadata {
   const videoStreamIndex = readStreamIndex(videoStream.index);
   const streamDuration = readPositiveNumber(videoStream.duration);
   const formatDuration = readPositiveNumber(document.format?.duration);
-  const duration = streamDuration ?? formatDuration;
+  const duration = streamDuration ?? formatDuration ?? readPositiveNumber(fallbackDuration);
 
   if (
     sourceWidth === null ||
@@ -212,8 +237,12 @@ export function parseStudioProbe(raw: string): StudioMediaMetadata {
 
   const rotation = readRotation(videoStream);
   const swapsAxes = rotation === 90 || rotation === 270;
+  // Audio the core cannot decode is treated as missing rather than failing the whole source.
   const audioStream = streams.find(
-    (stream) => stream.codec_type === "audio" && readStreamIndex(stream.index) !== null
+    (stream) =>
+      stream.codec_type === "audio" &&
+      isDecodableStream(stream) &&
+      readStreamIndex(stream.index) !== null
   );
   const audioStreamIndex = audioStream ? readStreamIndex(audioStream.index) : null;
 
@@ -250,18 +279,20 @@ export function buildStudioPreviewCommand(
     "-vf",
     `scale=${width}:${height}:flags=lanczos`,
     "-c:v",
-    "libx264",
-    "-preset",
-    "ultrafast",
+    "libvpx",
+    "-deadline",
+    "realtime",
+    "-cpu-used",
+    "8",
     "-crf",
     "32",
+    "-b:v",
+    "2M",
     "-pix_fmt",
     "yuv420p",
     "-an",
-    "-movflags",
-    "+faststart",
     "-f",
-    "mp4",
+    "webm",
     output,
   ];
 }
@@ -281,6 +312,7 @@ export function buildStudioExportPlan(
 ): StudioExportPlan {
   const transform = buildStudioTransform(metadata, settings);
   let args: string[];
+  let extension: StudioExportPlan["extension"] = transform.snapshot.format;
 
   switch (transform.snapshot.format) {
     case "gif":
@@ -289,16 +321,22 @@ export function buildStudioExportPlan(
     case "webp":
       args = buildWebpExportArgs(metadata, transform, input, output);
       break;
+    case "ogg":
+      args = buildOggExportArgs(metadata, transform, input, output);
+      break;
     case "mp4":
     default:
-      args = buildMp4ExportArgs(metadata, transform, input, output);
+      // The royalty-free core has no H.264 encoder, so its MP4 fallback is WebM.
+      args = buildWebmExportArgs(metadata, transform, input, output);
+      extension = "webm";
       break;
   }
 
   return {
     args,
     format: transform.snapshot.format,
-    mimeType: MIME_TYPES[transform.snapshot.format],
+    extension,
+    mimeType: MIME_TYPES[extension],
     geometry: transform.geometry,
     effectiveDuration: transform.effectiveDuration,
   };
@@ -351,15 +389,15 @@ export function buildStudioMp4TranscodePlan(
   };
 }
 
+/** Maps an x264-style CRF (0-51) onto libvpx's 0-63 quality scale. */
+export function toVp9Crf(crf: number): number {
+  return Math.round((clamp(crf, 0, 51) * 63) / 51);
+}
+
 /**
  * Rough bitrate that an x264 CRF value tends to land on. Used as the fallback when an encoder
  * cannot do constant-quantizer rate control.
  */
-/** x264 preset FFmpeg should use; "auto" falls back to the fastest one. */
-export function resolveFfmpegMp4Preset(preset: StudioMp4Preset): StudioFfmpegMp4Preset {
-  return preset === "auto" ? "ultrafast" : preset;
-}
-
 export function estimateCrfBitrateKbps(
   geometry: StudioOutputGeometry,
   frameRate: number,
@@ -420,6 +458,13 @@ export function estimateStudioPeakMemoryBytes(
   const frameCount = Math.ceil(transform.effectiveDuration * frameRate);
   const workingFrames = pixels * 4 * (transform.snapshot.format === "gif" ? 12 : 8);
 
+  const coreAndRuntime = 256 * 1024 * 1024;
+  const inputCopies = Math.max(0, sourceBytes) * 2.2;
+  if (transform.snapshot.format === "ogg") {
+    const audioBytes = (transform.effectiveDuration * OGG_AUDIO_BITRATE_KBPS * 1000) / 8;
+    return Math.ceil(coreAndRuntime + inputCopies + audioBytes * 2.5);
+  }
+
   let estimatedOutputBytes: number;
   if (transform.snapshot.format === "mp4") {
     estimatedOutputBytes = estimateMp4Bytes(metadata, settings);
@@ -433,13 +478,12 @@ export function estimateStudioPeakMemoryBytes(
     estimatedOutputBytes = pixels * frameCount * bytesPerPixel;
   }
 
-  const coreAndRuntime = 256 * 1024 * 1024;
-  const inputCopies = Math.max(0, sourceBytes) * 2.2;
   const outputCopies = estimatedOutputBytes * 2.5;
   return Math.ceil(coreAndRuntime + inputCopies + workingFrames + outputCopies);
 }
 
-function buildMp4ExportArgs(
+/** Royalty-free fallback for MP4: VP9 + Opus in WebM, used by the in-browser FFmpeg core. */
+function buildWebmExportArgs(
   metadata: StudioMediaMetadata,
   transform: StudioTransform,
   input: string,
@@ -474,11 +518,16 @@ function buildMp4ExportArgs(
     "-map",
     videoLabel,
     "-c:v",
-    "libx264",
+    "libvpx-vp9",
+    // The fastest libvpx mode; WebM is only the fallback when the browser cannot encode MP4.
+    "-deadline",
+    "realtime",
+    "-cpu-used",
+    "8",
   ];
 
   if (snapshot.mp4.rateControl === "quality") {
-    args.push("-crf", `${snapshot.mp4.crf}`);
+    args.push("-crf", `${toVp9Crf(snapshot.mp4.crf)}`, "-b:v", "0");
   } else {
     args.push(
       "-b:v",
@@ -490,14 +539,14 @@ function buildMp4ExportArgs(
     );
   }
 
-  args.push("-preset", resolveFfmpegMp4Preset(snapshot.mp4.preset), "-pix_fmt", "yuv420p");
+  args.push("-pix_fmt", "yuv420p");
 
   if (includeAudio) {
     args.push(
       "-map",
       "[studio_a]",
       "-c:a",
-      "aac",
+      "libopus",
       "-b:a",
       `${snapshot.mp4.audioBitrateKbps}k`,
       "-shortest"
@@ -506,7 +555,7 @@ function buildMp4ExportArgs(
     args.push("-an");
   }
 
-  args.push("-movflags", "+faststart", "-f", "mp4", output);
+  args.push("-f", "webm", output);
   return args;
 }
 
@@ -548,6 +597,42 @@ function buildGifExportArgs(
     "-an",
     "-f",
     "gif",
+    output,
+  ];
+}
+
+/** Audio only: the trimmed, speed-adjusted track as Opus in Ogg, with fixed encoder settings. */
+function buildOggExportArgs(
+  metadata: StudioMediaMetadata,
+  transform: StudioTransform,
+  input: string,
+  output: string
+): string[] {
+  const audioStreamIndex = readStreamIndex(metadata.audioStreamIndex);
+  if (!metadata.hasAudio || audioStreamIndex === null) {
+    throw new Error("Ogg export needs a source with an audio track.");
+  }
+  const { snapshot } = transform;
+
+  return [
+    "-y",
+    "-i",
+    input,
+    "-filter_complex",
+    `${streamSpecifier(audioStreamIndex)}atrim=start=${formatNumber(
+      snapshot.trimStart
+    )}:end=${formatNumber(snapshot.trimEnd)},asetpts=PTS-STARTPTS,${buildAtempoFilter(
+      snapshot.speed
+    )}[studio_a]`,
+    "-map",
+    "[studio_a]",
+    "-c:a",
+    "libopus",
+    "-b:a",
+    `${OGG_AUDIO_BITRATE_KBPS}k`,
+    "-vn",
+    "-f",
+    "ogg",
     output,
   ];
 }
@@ -692,18 +777,17 @@ function normalizeSettings(
     mp4: {
       rateControl: isStudioMp4RateControl(settings?.mp4?.rateControl)
         ? settings.mp4.rateControl
-        : "bitrate",
+        : "quality",
       videoBitrateKbps: clampInteger(
         settings?.mp4?.videoBitrateKbps,
         MIN_VIDEO_BITRATE_KBPS,
         MAX_VIDEO_BITRATE_KBPS,
         2_500
       ),
-      crf: clampInteger(settings?.mp4?.crf, 0, 51, 23),
+      crf: clampInteger(settings?.mp4?.crf, 0, 51, 24),
       frameRate: isStudioMp4FrameRate(settings?.mp4?.frameRate)
         ? settings.mp4.frameRate
         : "source",
-      preset: isStudioMp4Preset(settings?.mp4?.preset) ? settings.mp4.preset : "auto",
       includeAudio: settings?.mp4?.includeAudio === true,
       audioBitrateKbps: clampInteger(
         settings?.mp4?.audioBitrateKbps,
@@ -873,22 +957,11 @@ function formatNumber(value: number): string {
 }
 
 function isStudioOutputFormat(value: unknown): value is StudioOutputFormat {
-  return value === "mp4" || value === "gif" || value === "webp";
+  return value === "mp4" || value === "gif" || value === "webp" || value === "ogg";
 }
 
 function isStudioMp4FrameRate(value: unknown): value is StudioMp4FrameRate {
   return value === "source" || value === 24 || value === 30 || value === 60;
-}
-
-function isStudioMp4Preset(value: unknown): value is StudioMp4Preset {
-  return (
-    value === "auto" ||
-    value === "ultrafast" ||
-    value === "veryfast" ||
-    value === "medium" ||
-    value === "slow" ||
-    value === "veryslow"
-  );
 }
 
 function isStudioMp4RateControl(value: unknown): value is StudioMp4RateControl {

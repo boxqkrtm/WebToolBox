@@ -6,6 +6,7 @@
  * Every entry point either succeeds or throws; callers are expected to fall back to FFmpeg.wasm.
  */
 import type {
+  AudioCodec,
   Conversion,
   ConversionVideoOptions,
   InputAudioTrack,
@@ -38,6 +39,9 @@ export type BrowserStudioSource =
       file: Blob
       /** Timestamp (seconds) that the studio timeline treats as 0. */
       timeOffset: number
+      /** Mediabunny codec names, used to decide whether FFmpeg can read the file itself. */
+      videoCodec: string | null
+      audioCodec: string | null
       metadata: StudioMediaMetadata
     }
   | {
@@ -77,7 +81,13 @@ export class BrowserStudioAbortError extends Error {
 }
 
 const EXPORT_VIDEO_CODEC: VideoCodec = 'avc'
-const EXPORT_AUDIO_CODEC = 'aac'
+// AAC when the browser ships an encoder for it; Opus (royalty-free) in the MP4 otherwise.
+const EXPORT_AUDIO_CODECS: AudioCodec[] = ['aac', 'opus']
+// Codecs the royalty-free FFmpeg core can decode (see scripts/ffmpeg-wasm/components.sh).
+const FFMPEG_VIDEO_CODECS = new Set(['vp8', 'vp9'])
+const FFMPEG_AUDIO_CODECS = new Set(['opus', 'vorbis', 'flac', 'mp3', 'ulaw', 'alaw', 'pcm-s16', 'pcm-s16be', 'pcm-s24', 'pcm-s32', 'pcm-f32', 'pcm-u8'])
+const INTERMEDIATE_VIDEO_CODECS: VideoCodec[] = ['vp8', 'vp9']
+const INTERMEDIATE_AUDIO_BITRATE = 192_000
 const PREVIEW_MAX_DIMENSION = 960
 const PREVIEW_BITRATE = 1_500_000
 const STILL_DURATION_SEC = 1
@@ -195,6 +205,8 @@ async function probeContainerSource(
       kind: 'container',
       file,
       timeOffset,
+      videoCodec: videoTrack.codec,
+      audioCodec: audioTrack?.codec ?? null,
       metadata: {
         width,
         height,
@@ -380,8 +392,69 @@ export async function createBrowserPreviewProxy(
   return outputToBlob(output, mimeType)
 }
 
+/** True when the royalty-free FFmpeg core can decode this source without browser help. */
+export function canFfmpegDecodeSource(source: BrowserStudioSource): boolean {
+  if (source.kind === 'image') return true
+  return (
+    source.videoCodec !== null &&
+    FFMPEG_VIDEO_CODECS.has(source.videoCodec) &&
+    (source.audioCodec === null || FFMPEG_AUDIO_CODECS.has(source.audioCodec))
+  )
+}
+
 /**
- * Exports an MP4 (H.264, plus AAC audio when requested) with WebCodecs. Hardware acceleration is
+ * Re-encodes a source the FFmpeg core cannot decode (H.264, HEVC, AAC, ...) into a high-quality
+ * VP8/VP9 + Opus (or PCM) Matroska file with the browser's own decoders. The timeline keeps
+ * starting at 0, rotation is baked into the pixels, and the video is the first stream.
+ */
+export async function createFfmpegIntermediate(
+  source: Extract<BrowserStudioSource, { kind: 'container' }>,
+  options: { signal?: AbortSignal; onProgress?: (progress: number) => void } = {}
+): Promise<Blob> {
+  if (!hasWebCodecsVideoSupport()) {
+    throw new BrowserStudioUnsupportedError('WebCodecs is not available')
+  }
+
+  const mb = await loadMediabunny()
+  const { width, height } = source.metadata
+  const quality = mb.QUALITY_VERY_HIGH
+  let codec: VideoCodec | null = null
+  for (const candidate of INTERMEDIATE_VIDEO_CODECS) {
+    if (await mb.canEncodeVideo(candidate, { width, height, quality })) {
+      codec = candidate
+      break
+    }
+  }
+  if (!codec) {
+    throw new BrowserStudioUnsupportedError('The browser cannot encode VP8 or VP9')
+  }
+  const audioCodec: AudioCodec = (await mb.canEncodeAudio('opus', {
+    bitrate: INTERMEDIATE_AUDIO_BITRATE,
+  }))
+    ? 'opus'
+    : 'pcm-s16'
+  throwIfAborted(options.signal)
+
+  const output = new mb.Output({ format: new mb.MkvOutputFormat(), target: new mb.BufferTarget() })
+  await runContainerConversion(mb, source, output, {
+    video: {
+      codec,
+      quality,
+      forceTranscode: true,
+      allowTransformationMetadata: false,
+    },
+    includeAudio: source.metadata.hasAudio,
+    audioCodec,
+    audioBitrate: INTERMEDIATE_AUDIO_BITRATE,
+    trim: { start: source.timeOffset, end: source.timeOffset + source.metadata.duration },
+    signal: options.signal,
+    onProgress: options.onProgress,
+  })
+  return outputToBlob(output, 'video/x-matroska')
+}
+
+/**
+ * Exports an MP4 (H.264, plus AAC or Opus audio when requested) with WebCodecs. Hardware acceleration is
  * requested first when the browser reports a hardware encoder for the output configuration.
  */
 export async function exportMp4WithBrowser(
@@ -413,6 +486,19 @@ export async function exportMp4WithBrowser(
   if (!(await mb.canEncodeVideo(EXPORT_VIDEO_CODEC, encodeCheck))) {
     throw new BrowserStudioUnsupportedError('The browser cannot encode H.264 at this size')
   }
+  let audioCodec: AudioCodec | null = null
+  if (plan.includeAudio) {
+    const bitrate = plan.audioBitrateKbps * 1000
+    for (const candidate of EXPORT_AUDIO_CODECS) {
+      if (await mb.canEncodeAudio(candidate, { bitrate })) {
+        audioCodec = candidate
+        break
+      }
+    }
+    if (!audioCodec) {
+      throw new BrowserStudioUnsupportedError('The browser cannot encode AAC or Opus audio')
+    }
+  }
 
   const prefersHardware = await mb.canEncodeVideo(EXPORT_VIDEO_CODEC, {
     ...encodeCheck,
@@ -427,7 +513,15 @@ export async function exportMp4WithBrowser(
     throwIfAborted(options.signal)
     options.onProgress?.(0)
     try {
-      const blob = await exportMp4Attempt(mb, source, plan, quality, hardwareAcceleration, options)
+      const blob = await exportMp4Attempt(
+        mb,
+        source,
+        plan,
+        quality,
+        audioCodec,
+        hardwareAcceleration,
+        options
+      )
       return { blob, hardwareAccelerated: hardwareAcceleration === 'prefer-hardware', plan }
     } catch (error) {
       if (error instanceof BrowserStudioAbortError) throw error
@@ -458,6 +552,7 @@ async function exportMp4Attempt(
   source: BrowserStudioSource,
   plan: StudioMp4TranscodePlan,
   quality: Quality,
+  audioCodec: AudioCodec | null,
   hardwareAcceleration: HardwareAcceleration,
   options: { onProgress?: (progress: number) => void; signal?: AbortSignal }
 ): Promise<Blob> {
@@ -504,7 +599,8 @@ async function exportMp4Attempt(
               return sample
             },
     },
-    includeAudio: plan.includeAudio,
+    includeAudio: audioCodec !== null,
+    audioCodec: audioCodec ?? undefined,
     audioBitrate: plan.audioBitrateKbps * 1000,
     trim: {
       start: source.timeOffset + plan.trimStart,
@@ -523,6 +619,7 @@ async function runContainerConversion(
   options: {
     video: ConversionVideoOptions
     includeAudio: boolean
+    audioCodec?: AudioCodec
     audioBitrate: number
     trim: { start: number; end: number } | null
     signal?: AbortSignal
@@ -555,7 +652,7 @@ async function runContainerConversion(
       video: options.video,
       audio: options.includeAudio
         ? {
-            codec: EXPORT_AUDIO_CODEC,
+            codec: options.audioCodec ?? EXPORT_AUDIO_CODECS[0],
             quality: new mb.Quality({ bitrate: options.audioBitrate }),
             forceTranscode: true,
           }

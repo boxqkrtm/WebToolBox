@@ -22,7 +22,7 @@
     "licenses": {
       "title": "オープンソースライセンス",
       "description": "WebToolBoxは以下のオープンソースソフトウェアを使用しています。",
-      "runtimeNote": "FFmpegとGifsicleは実行時にjsDelivr CDNから取得し、ブラウザ内でWebAssemblyとして動作します。ファイルが端末の外へ送信されることはありません。",
+      "runtimeNote": "FFmpegとGifsicleはこのサイトから配信され、ブラウザ内でWebAssemblyとして動作します。ファイルが端末の外へ送信されることはありません。",
       "licenseLabel": "ライセンス",
       "websiteLabel": "ウェブサイト",
       "sourceLabel": "ソースコード"
@@ -235,17 +235,30 @@
       },
       "mp4GifStudio": {
         "title": "MP4, GIF Studio",
-        "description": "動画とGIFを編集し、MP4、GIF、またはアニメーションWebPとして書き出します。",
+        "description": "画面を録画したり動画やGIFを編集したりして、MP4、GIF、アニメーションWebPに書き出します。",
         "page": {
           "upload": "動画、GIF、または WebP をアップロード",
           "supportedFormats": "対応形式: MP4、WebM、MOV、MKV、AVI、M4V、GIF、WebP",
           "privacy": "ファイルはブラウザ内だけで処理され、サーバーにはアップロードされません。",
+          "recorder": {
+            "or": "または",
+            "start": "画面を録画",
+            "recording": "録画中",
+            "paused": "一時停止中",
+            "pause": "一時停止",
+            "resume": "再開",
+            "stop": "録画を停止",
+            "duration": "録画時間",
+            "startFailed": "画面録画を開始できませんでした。画面共有の権限を確認して、もう一度お試しください。",
+            "empty": "何も録画されませんでした。もう一度録画してください。"
+          },
           "replace": "ファイルを変更",
           "startOver": "最初からやり直す",
           "status": {
             "loadingEngine": "編集エンジンを読み込み中...",
             "analyzing": "メディアを解析中...",
             "preparingPreview": "プレビューを準備中...",
+            "convertingSource": "ブラウザーで元ファイルを変換しています...",
             "ready": "編集の準備ができました",
             "exporting": "書き出し中...",
             "optimizingGif": "GIFを最適化中...",
@@ -258,6 +271,7 @@
             "fileTooLarge": "ファイルが大きすぎます。{size}未満のファイルを選択してください。",
             "analysisFailed": "ファイルを解析できませんでした。別の動画、GIF、または WebP をお試しください。",
             "exportFailed": "ファイルを書き出せませんでした。別の書き出し設定をお試しください。",
+            "codecUnsupported": "このブラウザーではこの動画のコーデックを変換できません。最新の Chrome、Edge、Firefox、Safari をお使いください。",
             "memoryRisk": "推定ピークメモリが{estimate}で、安全上限の{limit}を超えています。範囲を短くするか、解像度、フレームレート、出力倍率を下げてください。"
           },
           "source": {
@@ -275,6 +289,7 @@
             "preview": "プレビュー",
             "play": "再生",
             "pause": "一時停止",
+            "playbackPosition": "再生位置",
             "timeline": "タイムライン",
             "startTime": "開始時間",
             "endTime": "終了時間",
@@ -302,7 +317,11 @@
               "bottom": "下のサイズ変更ハンドル",
               "bottomLeft": "左下のサイズ変更ハンドル",
               "left": "左のサイズ変更ハンドル"
-            }
+            },
+            "fineTune": "切り抜きの微調整"
+          },
+          "advanced": {
+            "title": "詳細設定"
           },
           "export": {
             "title": "書き出し",
@@ -310,6 +329,8 @@
             "mp4Description": "音声を含められる動画再生向けの形式です。",
             "gifDescription": "音声なしで幅広く対応しているアニメーション形式です。",
             "webpDescription": "音声なしで容量を抑えられるアニメーション画像形式です。",
+            "oggDescription": "音声のみ: トリミングと速度を適用した音声を Opus (128 kbps) の Ogg ファイルとして書き出します。エンコーダー設定は固定で、切り抜きとサイズは適用されません。",
+            "oggAudioOnly": "音声のみ (音声付きの元ファイルが必要)",
             "videoBitrate": "動画ビットレート",
             "rateControl": "レート制御",
             "rateControlBitrate": "ビットレート",
@@ -320,14 +341,6 @@
             "estimatedMemory": "推定ピークメモリ",
             "frameRate": "フレームレート",
             "sourceFrameRate": "元のフレームレート",
-            "encodingPreset": "エンコードプリセット",
-            "presetAuto": "自動 (最速の方法)",
-            "presetUltrafast": "超高速",
-            "presetVeryfast": "非常に高速",
-            "presetMedium": "標準",
-            "presetSlow": "低速",
-            "presetVeryslow": "非常に低速",
-            "ffmpegCommandRecommended": "FFmpegコマンド推奨",
             "includeAudio": "音声を含める",
             "audioBitrate": "音声ビットレート",
             "colorCount": "色数",
@@ -349,16 +362,10 @@
             "compressionLevel": "圧縮レベル",
             "lossless": "ロスレス",
             "exportButton": "ファイルを書き出す",
-            "autoDownload": "書き出し完了後に自動でダウンロード",
-            "presetFfmpegOnly": "プリセットを指定すると常に FFmpeg でエンコードします。自動ではまずブラウザーのエンコーダーを使い、使えない場合は FFmpeg の超高速で処理します。",
+            "autoDownload": "自動ダウンロード",
             "memoryBrowserHint": "この上限は FFmpeg に切り替わった場合のみ適用されます。まずブラウザーのエンコーダーを試します。"
           },
           "engine": {
-            "title": "エンコードエンジン",
-            "auto": "自動（ブラウザーのハードウェアアクセラレーションを優先）",
-            "ffmpeg": "FFmpeg（WebAssembly）のみ",
-            "autoHint": "自動では、ブラウザー内蔵の WebCodecs エンコーダーで MP4 を作成し、デバイスが対応していればハードウェアアクセラレーションを使用します。ブラウザーがファイルや設定を処理できない場合は FFmpeg を使用します。GIF と WebP は常に FFmpeg を使用します。",
-            "unavailableHint": "このブラウザーは WebCodecs に対応していないため、FFmpeg でエンコードします。",
             "usedLabel": "エンコーダー",
             "resultBrowserHardware": "ブラウザー WebCodecs（ハードウェアアクセラレーション）",
             "resultBrowser": "ブラウザー WebCodecs",
@@ -368,14 +375,8 @@
             "title": "書き出し完了",
             "outputSize": "出力ファイルサイズ",
             "download": "ダウンロード",
-            "previewAlt": "書き出したメディアのプレビュー"
-          },
-          "command": {
-            "title": "FFmpegコマンド",
-            "description": "より高速に処理する場合は、同じ編集設定をネイティブFFmpegで実行できます。",
-            "copy": "FFmpegコマンドをコピー",
-            "copied": "コマンドをコピーしました。",
-            "hint": "元ファイルを現在のフォルダーに置き、このコマンドをターミナルに貼り付けてください。"
+            "previewAlt": "書き出したメディアのプレビュー",
+            "webmFallback": "このブラウザーは MP4 (H.264) をエンコードできないため、ロイヤリティフリーの WebM (VP9 + Opus) で書き出しました。"
           }
         }
       },
@@ -605,23 +606,6 @@
       "tetrioReplayEditor": {
         "title": "テトリオリプレイエディター",
         "description": "テトリオリプレイファイルを編集"
-      },
-      "videoRecorder": {
-        "title": "ビデオレコーダー",
-        "description": "録画、停止、一時停止、保存",
-        "page": {
-          "recordingSetup": "録画設定",
-          "preview": "プレビュー",
-          "durationLabel": "経過時間:",
-          "start": "録画開始",
-          "pause": "一時停止",
-          "stop": "停止",
-          "resume": "再開",
-          "download": "ダウンロード"
-        },
-        "aria": {
-          "duration": "録画時間"
-        }
       }
     }
   },

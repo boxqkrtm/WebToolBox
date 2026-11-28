@@ -22,7 +22,7 @@
     "licenses": {
       "title": "Open Source Licenses",
       "description": "WebToolBox is built with the following open source software.",
-      "runtimeNote": "FFmpeg and Gifsicle are fetched at runtime from the jsDelivr CDN and run entirely in your browser as WebAssembly. Your files never leave your device.",
+      "runtimeNote": "FFmpeg and Gifsicle are served from this site and run entirely in your browser as WebAssembly. Your files never leave your device.",
       "licenseLabel": "License",
       "websiteLabel": "Website",
       "sourceLabel": "Source code"
@@ -370,17 +370,30 @@
       },
       "mp4GifStudio": {
         "title": "MP4, GIF Studio",
-        "description": "Edit video and GIF files, then export as MP4, GIF, or animated WebP.",
+        "description": "Record your screen or edit videos and GIFs, then export as MP4, GIF, or animated WebP.",
         "page": {
           "upload": "Upload video, GIF, or WebP",
           "supportedFormats": "Supported formats: MP4, WebM, MOV, MKV, AVI, M4V, GIF, and WebP",
           "privacy": "Your files stay in your browser and are never uploaded.",
+          "recorder": {
+            "or": "or",
+            "start": "Record screen",
+            "recording": "Recording",
+            "paused": "Paused",
+            "pause": "Pause",
+            "resume": "Resume",
+            "stop": "Stop recording",
+            "duration": "Recording duration",
+            "startFailed": "Could not start screen recording. Check the screen sharing permission and try again.",
+            "empty": "Nothing was recorded. Try recording again."
+          },
           "replace": "Replace file",
           "startOver": "Start over",
           "status": {
             "loadingEngine": "Loading editing engine...",
             "analyzing": "Analyzing media...",
             "preparingPreview": "Preparing preview...",
+            "convertingSource": "Converting the source in the browser...",
             "ready": "Ready to edit",
             "exporting": "Exporting...",
             "optimizingGif": "Optimizing GIF...",
@@ -393,6 +406,7 @@
             "fileTooLarge": "This file is too large. Choose a file smaller than {size}.",
             "analysisFailed": "Could not analyze this file. Try another video, GIF, or WebP.",
             "exportFailed": "Could not export the file. Try different export settings.",
+            "codecUnsupported": "This browser cannot convert this video's codec. Try a recent Chrome, Edge, Firefox, or Safari.",
             "memoryRisk": "Estimated peak memory is {estimate}, above the safe limit of {limit}. Shorten the clip or reduce the resolution, frame rate, or output scale."
           },
           "source": {
@@ -410,6 +424,7 @@
             "preview": "Preview",
             "play": "Play",
             "pause": "Pause",
+            "playbackPosition": "Playback position",
             "timeline": "Timeline",
             "startTime": "Start time",
             "endTime": "End time",
@@ -437,7 +452,11 @@
               "bottom": "Bottom resize handle",
               "bottomLeft": "Bottom-left resize handle",
               "left": "Left resize handle"
-            }
+            },
+            "fineTune": "Fine-tune crop"
+          },
+          "advanced": {
+            "title": "Advanced settings"
           },
           "export": {
             "title": "Export",
@@ -445,6 +464,8 @@
             "mp4Description": "Best for video playback with optional audio.",
             "gifDescription": "Widely supported animation without audio.",
             "webpDescription": "Compact animated image without audio.",
+            "oggDescription": "Audio only: the trimmed, speed-adjusted audio as Opus (128 kbps) in an Ogg file. Encoder settings are fixed. Crop and scale do not apply.",
+            "oggAudioOnly": "Audio only (needs a source with audio)",
             "videoBitrate": "Video bitrate",
             "rateControl": "Rate control",
             "rateControlBitrate": "Bitrate",
@@ -455,14 +476,6 @@
             "estimatedMemory": "Estimated peak memory",
             "frameRate": "Frame rate",
             "sourceFrameRate": "Source frame rate",
-            "encodingPreset": "Encoding preset",
-            "presetAuto": "Auto (fastest available)",
-            "presetUltrafast": "Ultrafast",
-            "presetVeryfast": "Very fast",
-            "presetMedium": "Medium",
-            "presetSlow": "Slow",
-            "presetVeryslow": "Very slow",
-            "ffmpegCommandRecommended": "FFmpeg command recommended",
             "includeAudio": "Include audio",
             "audioBitrate": "Audio bitrate",
             "colorCount": "Color count",
@@ -484,16 +497,10 @@
             "compressionLevel": "Compression level",
             "lossless": "Lossless",
             "exportButton": "Export file",
-            "autoDownload": "Download automatically when export completes",
-            "presetFfmpegOnly": "Choosing a specific preset always uses FFmpeg. Auto tries the browser encoder first, then falls back to FFmpeg ultrafast.",
+            "autoDownload": "Auto-download",
             "memoryBrowserHint": "This limit applies only if export falls back to FFmpeg. The browser encoder is tried first."
           },
           "engine": {
-            "title": "Encoding engine",
-            "auto": "Auto (browser hardware acceleration first)",
-            "ffmpeg": "FFmpeg (WebAssembly) only",
-            "autoHint": "Auto encodes MP4 with the browser's built-in WebCodecs encoder, using hardware acceleration when the device supports it. If the browser cannot handle the file or settings, FFmpeg is used instead. GIF and WebP always use FFmpeg.",
-            "unavailableHint": "This browser does not support WebCodecs, so FFmpeg is used for encoding.",
             "usedLabel": "Encoder",
             "resultBrowserHardware": "Browser WebCodecs (hardware acceleration)",
             "resultBrowser": "Browser WebCodecs",
@@ -503,14 +510,8 @@
             "title": "Export complete",
             "outputSize": "Output size",
             "download": "Download",
-            "previewAlt": "Exported media preview"
-          },
-          "command": {
-            "title": "FFmpeg command",
-            "description": "Run the same edit with native FFmpeg for faster processing.",
-            "copy": "Copy FFmpeg command",
-            "copied": "Command copied.",
-            "hint": "Place the source file in the current folder, then paste this command into your terminal."
+            "previewAlt": "Exported media preview",
+            "webmFallback": "This browser could not encode MP4 (H.264), so a royalty-free WebM (VP9 + Opus) was exported instead."
           }
         }
       },
@@ -625,23 +626,6 @@
           "invalidFile": "Invalid file type. Please upload .ttrm, .ttr, or .json file.",
           "download": "Download",
           "currentFile": "Current file:"
-        }
-      },
-      "videoRecorder": {
-        "title": "Video Recorder",
-        "description": "Record, stop, pause, and save your screen",
-        "page": {
-          "recordingSetup": "Recording Setup",
-          "preview": "Preview",
-          "durationLabel": "Duration:",
-          "start": "Start Recording",
-          "pause": "Pause",
-          "stop": "Stop",
-          "resume": "Resume",
-          "download": "Download"
-        },
-        "aria": {
-          "duration": "Recording duration"
         }
       }
     }

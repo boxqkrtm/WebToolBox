@@ -20,10 +20,16 @@ type ThirdPartyComponent = {
 
 const THIRD_PARTY_COMPONENTS: ThirdPartyComponent[] = [
   {
-    name: 'FFmpeg (ffmpeg.wasm core, @ffmpeg/core)',
-    license: 'GPL v2.0 or later (built with libx264)',
+    name: 'FFmpeg n5.1.4 (royalty-free WebAssembly core)',
+    license: 'LGPL v2.1 or later (no GPL or nonfree components)',
     website: 'https://ffmpeg.org',
-    source: 'https://github.com/FFmpeg/FFmpeg',
+    source: 'https://github.com/boxqkrtm/WebToolBox/tree/main/scripts/ffmpeg-wasm',
+  },
+  {
+    name: 'libvpx, Opus, Vorbis, Ogg, libwebp, zlib (linked into the FFmpeg core)',
+    license: 'BSD-3-Clause / zlib',
+    website: 'https://www.webmproject.org',
+    source: 'https://github.com/ffmpegwasm',
   },
   {
     name: 'ffmpeg.wasm (@ffmpeg/ffmpeg, @ffmpeg/util)',

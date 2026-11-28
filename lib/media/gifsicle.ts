@@ -1,5 +1,5 @@
-export const GIFSICLE_SCRIPT_URL =
-  "https://cdn.jsdelivr.net/npm/gifsicle-wasm-browser@1.5.16/dist/gifsicle.min.js";
+/** Self-hosted copy of gifsicle-wasm-browser 1.5.16 (see public/vendor/gifsicle/NOTICE.md). */
+export const GIFSICLE_SCRIPT_URL = "/vendor/gifsicle/gifsicle.min.js";
 
 export const MIN_GIFSICLE_LOSSY = 0;
 export const MAX_GIFSICLE_LOSSY = 200;
@@ -15,7 +15,6 @@ let gifsiclePromise: Promise<GifsicleModule> | null = null;
 
 /**
  * Import the browser build at runtime so the GPL binary stays out of the bundle.
- * A runtime import() cannot carry an SRI hash, so keep the CDN URL pinned to an exact version.
  */
 const importFromUrl = new Function(
   "url",

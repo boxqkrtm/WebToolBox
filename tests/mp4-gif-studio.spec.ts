@@ -13,6 +13,7 @@ const legacyMediaRoutes = [
   '/utils/gif-speed-changer',
   '/utils/gif-to-mp4-webp',
   '/utils/video-cutter-encoder',
+  '/utils/video-recorder',
   '/category/gif',
 ]
 
@@ -89,39 +90,81 @@ test.describe('MP4, GIF Studio', () => {
     await expect(page.getByTestId('studio-result-engine')).toContainText(/WebCodecs|FFmpeg/)
   })
 
-  test('exports a GIF to MP4 with the FFmpeg-only engine', async ({ page }) => {
+  test('offers no encoder engine, preset or FFmpeg command options', async ({ page }) => {
     test.setTimeout(180_000)
     await page.goto('/utils/mp4-gif-studio')
     await page.locator('#mp4-gif-studio-upload').setInputFiles(createAnimatedGif())
 
     await expect(page.getByText('Ready to edit')).toBeVisible({ timeout: 150_000 })
-    await page.locator('#studio-auto-download').uncheck()
-    await page.locator('#studio-encoder-engine').click()
-    await page.getByRole('option', { name: 'FFmpeg (WebAssembly) only' }).click()
-    await page.getByTestId('studio-export-button').click()
-
-    await expect(page.getByTestId('studio-result')).toBeVisible({ timeout: 150_000 })
-    await expect(page.getByTestId('studio-result-engine')).toContainText('FFmpeg (WebAssembly)')
-    await expect(page.getByTestId('studio-result')).toContainText('64 × 48')
+    await page.getByText('Advanced settings').click()
+    await expect(page.locator('#studio-mp4-crf')).toHaveValue('24')
+    await expect(page.locator('#studio-encoder-engine')).toHaveCount(0)
+    await expect(page.locator('#studio-preset')).toHaveCount(0)
+    await expect(page.getByTestId('studio-ffmpeg-command')).toHaveCount(0)
   })
+})
 
-  test('defaults to the auto preset and forces FFmpeg for an explicit preset', async ({ page }) => {
+test.describe('MP4, GIF Studio layout', () => {
+  test.use({ colorScheme: 'light', locale: 'en-US' })
+
+  test('keeps crop fine-tuning and encoding settings collapsed and export pinned', async ({ page }) => {
     test.setTimeout(180_000)
     await page.goto('/utils/mp4-gif-studio')
+    await expect(page.getByTestId('studio-export-bar')).toHaveCount(0)
+
     await page.locator('#mp4-gif-studio-upload').setInputFiles(createAnimatedGif())
-
     await expect(page.getByText('Ready to edit')).toBeVisible({ timeout: 150_000 })
-    const command = page.locator('#studio-command-heading').locator('xpath=../..').locator('code')
-    await expect(page.locator('#studio-preset')).toContainText('Auto (fastest available)')
-    await expect(command).toContainText('-preset ultrafast')
 
+    // Fine-tune crop and advanced settings start collapsed.
+    await expect(page.locator('#studio-crop-x')).toBeHidden()
+    await expect(page.locator('#studio-mp4-crf')).toBeHidden()
+
+    await page.getByText('Fine-tune crop').click()
+    await expect(page.locator('#studio-crop-x')).toBeVisible()
+
+    await page.getByText('Advanced settings').click()
+    await expect(page.locator('#studio-mp4-crf')).toBeVisible()
+
+    // The export bar stays pinned to the bottom of the viewport while scrolling.
+    const exportBar = page.getByTestId('studio-export-bar')
+    await expect(exportBar).toHaveCSS('position', 'fixed')
+    const viewportHeight = page.viewportSize()!.height
+    for (const scrollY of [0, 10_000]) {
+      await page.evaluate((y) => window.scrollTo(0, y), scrollY)
+      const box = await exportBar.boundingBox()
+      expect(Math.round(box!.y + box!.height)).toBe(viewportHeight)
+    }
+    await expect(exportBar.getByTestId('studio-export-button')).toBeVisible()
+    await exportBar.getByText('GIF', { exact: true }).click()
+    await expect(page.getByTestId('studio-export-button')).toHaveText(/GIF$/)
+
+    // While exporting, the status and progress bar stick to the top, below the site header.
+    await expect(exportBar.getByTestId('studio-status')).toHaveCount(0)
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        const status = document.querySelector<HTMLElement>('[data-testid="studio-status"]')
+        if (!status?.querySelector('[role="progressbar"]')) return
+        const header = document.querySelector('header')!.getBoundingClientRect()
+        const box = status.getBoundingClientRect()
+        document.body.dataset.stickyProgress = String(
+          getComputedStyle(status).position === 'sticky' && box.top >= header.bottom && box.top < header.bottom + 40
+        )
+        observer.disconnect()
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+    })
     await page.locator('#studio-auto-download').uncheck()
-    await page.locator('#studio-preset').click()
-    await page.getByRole('option', { name: 'Medium' }).click()
-    await expect(command).toContainText('-preset medium')
     await page.getByTestId('studio-export-button').click()
-
     await expect(page.getByTestId('studio-result')).toBeVisible({ timeout: 150_000 })
-    await expect(page.getByTestId('studio-result-engine')).toContainText('FFmpeg (WebAssembly)')
+    await expect(page.locator('body')).toHaveAttribute('data-sticky-progress', 'true')
+    await expect(page.getByTestId('studio-status')).toContainText('Export complete')
+
+    // The page is padded so the end of the content is not hidden behind the taller bar.
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    const barBox = await exportBar.boundingBox()
+    const download = await page.getByTestId('studio-result').getByRole('link', { name: 'Download' }).boundingBox()
+    const lastCard = await page.locator('#studio-source-heading').boundingBox()
+    expect(Math.max(download!.y + download!.height, lastCard!.y)).toBeLessThanOrEqual(barBox!.y)
   })
 })

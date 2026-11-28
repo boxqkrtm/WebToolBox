@@ -13,21 +13,21 @@ import { FFmpeg } from '@ffmpeg/ffmpeg'
 import type { LogEventCallback } from '@ffmpeg/ffmpeg'
 import { fetchFile, toBlobURL } from '@ffmpeg/util'
 import {
-  Check,
-  Copy,
   Crop,
   Download,
   FileVideo2,
-  Gauge,
   LoaderCircle,
   Pause,
   Play,
   RotateCcw,
   Scissors,
   Settings2,
+  SlidersHorizontal,
 } from 'lucide-react'
 
 import CropOverlay from '@/components/media/CropOverlay'
+import { PlaybackSeekBar } from '@/components/media/PlaybackSeekBar'
+import ScreenRecorder from '@/components/media/ScreenRecorder'
 
 import type { CropOverlayLabels, CropRect } from '@/components/media/CropOverlay'
 import {
@@ -36,7 +36,7 @@ import {
 } from '@/components/media/TimeRangeControl'
 import type { TimeRangeEndpoint } from '@/components/media/TimeRangeControl'
 import UtilsLayout from '@/components/layout/UtilsLayout'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button, buttonVariants } from '@/components/ui/button'
 import {
   Card,
@@ -46,6 +46,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
+import { CollapsibleSection } from '@/components/ui/collapsible-section'
 import { FileUploadButton } from '@/components/ui/file-upload-button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -60,7 +61,6 @@ import {
 import { useI18n } from '@/lib/i18n/i18nContext'
 import {
   MAX_GIFSICLE_LOSSY,
-  buildGifsicleCommand,
   optimizeGifWithGifsicle,
 } from '@/lib/media/gifsicle'
 import {
@@ -78,11 +78,14 @@ import {
 } from '@/lib/media/mp4GifStudio'
 import {
   decodeWebpSource,
-  writeDecodedWebpAsMp4,
+  writeDecodedWebpAsWebm,
 } from '@/lib/media/webpSource'
 import {
   BrowserStudioAbortError,
+  BrowserStudioUnsupportedError,
+  canFfmpegDecodeSource,
   createBrowserPreviewProxy,
+  createFfmpegIntermediate,
   exportMp4WithBrowser,
   hasWebCodecsVideoSupport,
   probeBrowserStudioSource,
@@ -90,7 +93,6 @@ import {
 import type { BrowserStudioSource } from '@/lib/media/browserStudio'
 import type {
   StudioMediaMetadata,
-  StudioMp4Preset,
   StudioOutputFormat,
   StudioOutputGeometry,
   StudioSettings,
@@ -99,8 +101,6 @@ import type {
 const UPLOAD_ID = 'mp4-gif-studio-upload'
 const FULL_CROP: CropRect = { x: 0, y: 0, width: 100, height: 100 }
 
-/** `auto` tries the browser's WebCodecs encoder first and falls back to FFmpeg. */
-type EncoderEngine = 'auto' | 'ffmpeg'
 type ExportEngine = 'browserHardware' | 'browser' | 'ffmpeg'
 
 const EXPORT_ENGINE_LABEL_KEYS: Record<ExportEngine, string> = {
@@ -117,6 +117,7 @@ type StudioPhase =
   | 'loadingEngine'
   | 'analyzing'
   | 'preparingPreview'
+  | 'convertingSource'
   | 'ready'
   | 'exporting'
   | 'optimizing'
@@ -129,6 +130,8 @@ type ResultState = {
   effectiveDuration: number
   engine: ExportEngine
   fileName: string
+  /** MP4 requested, but the browser could not encode H.264, so the royalty-free WebM was made. */
+  webmFallback: boolean
   size: number
   settings: StudioSettings
 }
@@ -155,6 +158,7 @@ type BrowserSourceEntry = {
 
 const PHASE_KEYS: Record<Exclude<StudioPhase, 'idle'>, string> = {
   loadingEngine: 'common.tools.mp4GifStudio.page.status.loadingEngine',
+  convertingSource: 'common.tools.mp4GifStudio.page.status.convertingSource',
   analyzing: 'common.tools.mp4GifStudio.page.status.analyzing',
   preparingPreview: 'common.tools.mp4GifStudio.page.status.preparingPreview',
   ready: 'common.tools.mp4GifStudio.page.status.ready',
@@ -179,7 +183,8 @@ async function safeDelete(ffmpeg: FFmpeg, path: string) {
 async function probeWithFfmpeg(
   ffmpeg: FFmpeg,
   inputName: string,
-  probeName: string
+  probeName: string,
+  fallbackDuration?: number
 ): Promise<StudioMediaMetadata> {
   const probeLogs: string[] = []
   const probeLogHandler: LogEventCallback = ({ message }) => {
@@ -194,14 +199,15 @@ async function probeWithFfmpeg(
     ffmpeg.off('log', probeLogHandler)
   }
 
+  let rawProbe: string
   try {
-    const rawProbe = await ffmpeg.readFile(probeName, 'utf8')
-    return parseStudioProbe(String(rawProbe))
+    rawProbe = String(await ffmpeg.readFile(probeName, 'utf8'))
   } catch {
     throw new Error(
       `FFprobe exited with code ${probeExitCode}: ${probeLogs.slice(-4).join(' | ')}`
     )
   }
+  return parseStudioProbe(rawProbe, fallbackDuration)
 }
 
 async function createFfmpegPreview(
@@ -221,7 +227,7 @@ async function createFfmpegPreview(
     if (typeof proxyData === 'string') {
       throw new Error('Preview generation returned text output')
     }
-    return new Blob([proxyData], { type: 'video/mp4' })
+    return new Blob([proxyData], { type: 'video/webm' })
   } finally {
     await safeDelete(ffmpeg, proxyName)
   }
@@ -296,6 +302,7 @@ function getBaseName(fileName: string) {
 function getOutputMimeType(format: StudioOutputFormat) {
   if (format === 'mp4') return 'video/mp4'
   if (format === 'gif') return 'image/gif'
+  if (format === 'ogg') return 'audio/ogg'
   return 'image/webp'
 }
 
@@ -309,11 +316,6 @@ function downloadStudioResult(url: string, fileName: string) {
   link.remove()
 }
 
-function quoteFfmpegArgument(argument: string) {
-  if (/^[a-zA-Z0-9_./:=,+-]+$/.test(argument)) return argument
-  return `"${argument.replace(/"/g, '\\"')}"`
-}
-
 export default function Mp4GifStudioPage() {
   const { t } = useI18n()
   const ffmpegRef = useRef<FFmpeg | null>(null)
@@ -325,6 +327,7 @@ export default function Mp4GifStudioPage() {
   const jobIdRef = useRef(0)
   const exportIdRef = useRef(0)
   const previewRef = useRef<HTMLVideoElement>(null)
+  const exportBarRef = useRef<HTMLDivElement>(null)
   const webCodecsAvailable = useSyncExternalStore(
     subscribeToNothing,
     hasWebCodecsVideoSupport,
@@ -332,6 +335,7 @@ export default function Mp4GifStudioPage() {
   )
 
   const [uploadKey, setUploadKey] = useState(0)
+  const [isRecording, setIsRecording] = useState(false)
   const [sourceFile, setSourceFile] = useState<File | null>(null)
   const [metadata, setMetadata] = useState<StudioMediaMetadata | null>(null)
   const [previewUrl, setPreviewUrl] = useState('')
@@ -349,10 +353,9 @@ export default function Mp4GifStudioPage() {
   const [format, setFormat] = useState<StudioOutputFormat>('mp4')
 
   const [videoBitrateKbps, setVideoBitrateKbps] = useState(2500)
-  const [mp4RateControl, setMp4RateControl] = useState<'bitrate' | 'quality'>('bitrate')
-  const [mp4Crf, setMp4Crf] = useState(23)
+  const [mp4RateControl, setMp4RateControl] = useState<'bitrate' | 'quality'>('quality')
+  const [mp4Crf, setMp4Crf] = useState(24)
   const [mp4FrameRate, setMp4FrameRate] = useState<'source' | 24 | 30 | 60>('source')
-  const [mp4Preset, setMp4Preset] = useState<StudioMp4Preset>('auto')
   const [includeAudio, setIncludeAudio] = useState(true)
   const [audioBitrateKbps, setAudioBitrateKbps] = useState(128)
 
@@ -371,13 +374,12 @@ export default function Mp4GifStudioPage() {
   const [webpLossless, setWebpLossless] = useState(false)
   const [webpLoopForever, setWebpLoopForever] = useState(true)
   const [autoDownload, setAutoDownload] = useState(true)
-  const [encoderEngine, setEncoderEngine] = useState<EncoderEngine>('auto')
   const [activeEngine, setActiveEngine] = useState<'browser' | 'ffmpeg' | null>(null)
 
+  const [exportBarHeight, setExportBarHeight] = useState(96)
+  const [headerHeight, setHeaderHeight] = useState(0)
   const [result, setResult] = useState<ResultState | null>(null)
   const [resultUrl, setResultUrl] = useState('')
-  const [commandCopied, setCommandCopied] = useState(false)
-
 
   const settings = useMemo<StudioSettings>(
     () => ({
@@ -391,7 +393,6 @@ export default function Mp4GifStudioPage() {
         videoBitrateKbps,
         crf: mp4Crf,
         frameRate: mp4FrameRate,
-        preset: mp4Preset,
         includeAudio,
         audioBitrateKbps,
       },
@@ -427,7 +428,6 @@ export default function Mp4GifStudioPage() {
       gifGifsicleLossy,
       includeAudio,
       mp4FrameRate,
-      mp4Preset,
       mp4RateControl,
       mp4Crf,
       scale,
@@ -447,9 +447,13 @@ export default function Mp4GifStudioPage() {
     currentPhase === 'loadingEngine' ||
     currentPhase === 'analyzing' ||
     currentPhase === 'preparingPreview' ||
+    currentPhase === 'convertingSource' ||
     currentPhase === 'exporting' ||
     currentPhase === 'optimizing'
-  const isExporting = currentPhase === 'exporting' || currentPhase === 'optimizing'
+  const isExporting =
+    currentPhase === 'exporting' ||
+    currentPhase === 'convertingSource' ||
+    currentPhase === 'optimizing'
 
   const cropLabels = useMemo<CropOverlayLabels>(
     () => ({
@@ -488,35 +492,7 @@ export default function Mp4GifStudioPage() {
 
   const exceedsMemoryLimit = estimatedMemoryBytes > MAX_ESTIMATED_MEMORY_BYTES
   // The memory estimate models FFmpeg.wasm; the WebCodecs path streams from the file instead.
-  // Picking an explicit x264 preset means the user wants FFmpeg's encoder.
-  const canTryBrowserExport =
-    encoderEngine === 'auto' && mp4Preset === 'auto' && format === 'mp4' && webCodecsAvailable
-
-  const nativeFfmpegCommand = useMemo(() => {
-    if (!metadata || !sourceFile) return ''
-
-    try {
-      const outputName = `${getBaseName(sourceFile.name)}-edited.${format}`
-      const plan = buildStudioExportPlan(
-        metadata,
-        settings,
-        sourceFile.name,
-        outputName
-      )
-      const ffmpegCommand = ['ffmpeg', ...plan.args.map(quoteFfmpegArgument)].join(' ')
-      if (format === 'gif' && gifGifsicleLossy > 0) {
-        const gifsicleCommand = `gifsicle ${buildGifsicleCommand(
-          gifGifsicleLossy,
-          quoteFfmpegArgument(outputName),
-          quoteFfmpegArgument(outputName)
-        )}`
-        return `${ffmpegCommand} && ${gifsicleCommand}`
-      }
-      return ffmpegCommand
-    } catch {
-      return ''
-    }
-  }, [format, gifGifsicleLossy, metadata, settings, sourceFile])
+  const canTryBrowserExport = format === 'mp4' && webCodecsAvailable
 
   const phaseText =
     currentPhase === 'idle'
@@ -563,6 +539,25 @@ export default function Mp4GifStudioPage() {
     }
   }, [])
 
+  // The site header is sticky too; the status panel sticks just below it.
+  useEffect(() => {
+    const header = document.querySelector('header')
+    if (!header) return
+    const observer = new ResizeObserver(() => setHeaderHeight(header.offsetHeight))
+    observer.observe(header)
+    return () => observer.disconnect()
+  }, [])
+
+  // Keep the page padded by the fixed export bar's height, which grows with status and errors.
+  const hasSource = Boolean(sourceFile)
+  useEffect(() => {
+    const bar = exportBarRef.current
+    if (!hasSource || !bar) return
+    const observer = new ResizeObserver(() => setExportBarHeight(bar.offsetHeight))
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [hasSource])
+
   useEffect(() => {
     return () => {
       jobIdRef.current += 1
@@ -605,19 +600,42 @@ export default function Mp4GifStudioPage() {
       }
 
       const { sourceId, file, source } = current
+      // The core has no H.264/HEVC/AAC decoders: let the browser decode those into VP8/VP9 first.
+      const cachedBrowser = browserSourceRef.current
+      const browserSource =
+        cachedBrowser?.sourceId === sourceId ? cachedBrowser.source : null
+      const needsIntermediate =
+        browserSource?.kind === 'container' && !canFfmpegDecodeSource(browserSource)
       const inputName =
         source.extension === 'webp'
-          ? `studio-source-${sourceId}.mp4`
-          : `studio-source-${sourceId}.${source.extension}`
+          ? `studio-source-${sourceId}.webm`
+          : needsIntermediate
+            ? `studio-source-${sourceId}.mkv`
+            : `studio-source-${sourceId}.${source.extension}`
       const probeName = `studio-probe-${sourceId}.json`
 
       try {
         if (source.extension === 'webp') {
-          await writeDecodedWebpAsMp4(ffmpeg, await decodeWebpSource(file), inputName)
+          await writeDecodedWebpAsWebm(ffmpeg, await decodeWebpSource(file), inputName)
+        } else if (needsIntermediate && browserSource?.kind === 'container') {
+          setPhase('convertingSource')
+          const intermediate = await createFfmpegIntermediate(browserSource, {
+            signal: jobAbortRef.current?.signal,
+          })
+          if (sourceId !== jobIdRef.current) {
+            throw new Error('The studio source changed while the browser was converting it')
+          }
+          await ffmpeg.writeFile(inputName, new Uint8Array(await intermediate.arrayBuffer()))
+          setPhase(phaseAfterLoad)
         } else {
           await ffmpeg.writeFile(inputName, await fetchFile(file))
         }
-        const metadata = await probeWithFfmpeg(ffmpeg, inputName, probeName)
+        const metadata = await probeWithFfmpeg(
+          ffmpeg,
+          inputName,
+          probeName,
+          browserSource?.metadata.duration
+        )
         if (sourceId !== jobIdRef.current) {
           throw new Error('The studio source changed while FFmpeg was analyzing it')
         }
@@ -693,10 +711,9 @@ export default function Mp4GifStudioPage() {
     setScale(100)
     setFormat('mp4')
     setVideoBitrateKbps(2500)
-    setMp4RateControl('bitrate')
-    setMp4Crf(23)
+    setMp4RateControl('quality')
+    setMp4Crf(24)
     setMp4FrameRate('source')
-    setMp4Preset('auto')
     setIncludeAudio(true)
     setAudioBitrateKbps(128)
     setGifFps(15)
@@ -823,7 +840,7 @@ export default function Mp4GifStudioPage() {
                 prepared.ffmpeg,
                 prepared.metadata,
                 prepared.inputName,
-                `studio-preview-${jobId}.mp4`
+                `studio-preview-${jobId}.webm`
               )
             } catch (error) {
               // GIF and WebP still preview natively as images.
@@ -909,11 +926,19 @@ export default function Mp4GifStudioPage() {
     }
   }, [trimRange])
 
+  const handleSeek = useCallback((time: number) => {
+    const preview = previewRef.current
+    if (!preview) return
+    preview.currentTime = time
+    setCurrentTime(time)
+  }, [])
+
   const handlePreviewTimeUpdate = useCallback(() => {
     const preview = previewRef.current
     if (!preview) return
 
-    if (preview.currentTime >= trimRange[1]) {
+    // Only loop while playing, so seeking to the trim end does not snap back to the start.
+    if (!preview.paused && preview.currentTime >= trimRange[1]) {
       preview.pause()
       preview.currentTime = trimRange[0]
       setCurrentTime(trimRange[0])
@@ -943,22 +968,10 @@ export default function Mp4GifStudioPage() {
   )
 
   const handleFormatChange = useCallback((value: string) => {
-    if (value === 'mp4' || value === 'gif' || value === 'webp') {
+    if (value === 'mp4' || value === 'gif' || value === 'webp' || value === 'ogg') {
       setFormat(value)
     }
   }, [])
-
-  const handleCopyFfmpegCommand = useCallback(async () => {
-    if (!nativeFfmpegCommand) return
-
-    try {
-      await navigator.clipboard.writeText(nativeFfmpegCommand)
-      setCommandCopied(true)
-      window.setTimeout(() => setCommandCopied(false), 2000)
-    } catch {
-      setCommandCopied(false)
-    }
-  }, [nativeFfmpegCommand])
 
   const handleExport = useCallback(async () => {
     const current = currentSourceRef.current
@@ -982,13 +995,9 @@ export default function Mp4GifStudioPage() {
       let engine: ExportEngine = 'ffmpeg'
       let geometry: StudioOutputGeometry | null = null
       let effectiveDuration = 0
+      let extension: string = format
 
-      if (
-        encoderEngine === 'auto' &&
-        format === 'mp4' &&
-        snapshot.mp4.preset === 'auto' &&
-        hasWebCodecsVideoSupport()
-      ) {
+      if (format === 'mp4' && hasWebCodecsVideoSupport()) {
         try {
           const browserSource = await getBrowserSource(current, signal)
           if (browserSource) {
@@ -1063,9 +1072,8 @@ export default function Mp4GifStudioPage() {
           throw new Error('FFmpeg returned an empty output')
         }
 
-        outputBlob = new Blob([outputData], {
-          type: getOutputMimeType(format),
-        })
+        outputBlob = new Blob([outputData], { type: plan.mimeType })
+        extension = plan.extension
         geometry = plan.geometry
         effectiveDuration = plan.effectiveDuration
 
@@ -1090,7 +1098,7 @@ export default function Mp4GifStudioPage() {
         throw new Error('Export finished without output geometry')
       }
 
-      const fileName = `${getBaseName(sourceFile.name)}-edited.${format}`
+      const fileName = `${getBaseName(sourceFile.name)}-edited.${extension}`
       const outputUrl = URL.createObjectURL(outputBlob)
       setResultUrl(outputUrl)
       setResult({
@@ -1099,6 +1107,7 @@ export default function Mp4GifStudioPage() {
         effectiveDuration,
         engine,
         fileName,
+        webmFallback: format === 'mp4' && extension === 'webm',
         size: outputBlob.size,
         settings: snapshot,
       })
@@ -1110,7 +1119,11 @@ export default function Mp4GifStudioPage() {
       console.error(error)
       setProgress(0)
       setPhase('ready')
-      setErrorMessage(t('common.tools.mp4GifStudio.page.errors.exportFailed'))
+      setErrorMessage(
+        error instanceof BrowserStudioUnsupportedError
+          ? t('common.tools.mp4GifStudio.page.errors.codecUnsupported')
+          : t('common.tools.mp4GifStudio.page.errors.exportFailed')
+      )
     } finally {
       setActiveEngine(null)
       if (ffmpeg && progressLogHandler) {
@@ -1120,7 +1133,6 @@ export default function Mp4GifStudioPage() {
     }
   }, [
     autoDownload,
-    encoderEngine,
     estimatedMemoryBytes,
     exceedsMemoryLimit,
     format,
@@ -1138,187 +1150,208 @@ export default function Mp4GifStudioPage() {
     const aspectRatio = metadata.width / metadata.height
     return {
       aspectRatio: `${metadata.width} / ${metadata.height}`,
-      width: `min(100%, calc(58vh * ${aspectRatio}))`,
+      width: `min(100%, calc(42vh * ${aspectRatio}))`,
     }
   }, [metadata])
+
+  // Shown in the export bar once a source is loaded, and above the editor before that.
+  const errorAlert = errorMessage ? (
+    <Alert variant="destructive" className="py-3">
+      <AlertDescription>{errorMessage}</AlertDescription>
+    </Alert>
+  ) : null
+
+  // While work runs, the status and progress bar stick below the site header.
+  const statusPanel = phaseText ? (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="studio-status"
+      className={`rounded-lg border px-4 py-2 ${
+        isBusy ? 'sticky z-30 bg-background shadow-sm' : 'bg-muted/30'
+      }`}
+      style={isBusy ? { top: headerHeight + 8 } : undefined}
+    >
+      <div className="flex items-center gap-3 text-sm font-medium">
+        {isBusy && (
+          <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
+        )}
+        <span>{phaseText}</span>
+        {isExporting && (
+          <span className="ml-auto font-mono tabular-nums">{progress}%</span>
+        )}
+      </div>
+      {isExporting && (
+        <div
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progress}
+          className="mt-2 h-2 overflow-hidden rounded-full bg-secondary"
+        >
+          <div
+            className="h-full rounded-full bg-primary transition-[width]"
+            style={{ width: `${progress}%` }}
+          />
+        </div>
+      )}
+    </div>
+  ) : null
 
   return (
     <UtilsLayout
       title={t('common.tools.mp4GifStudio.title')}
       description={t('common.tools.mp4GifStudio.description')}
     >
-      <div className="mx-auto max-w-7xl space-y-5">
-        {errorMessage && (
-          <Alert variant="destructive">
-            <AlertTitle>{t('common.tools.mp4GifStudio.title')}</AlertTitle>
-            <AlertDescription>{errorMessage}</AlertDescription>
-          </Alert>
-        )}
+      <div
+        className="mx-auto max-w-5xl space-y-5"
+        style={sourceFile ? { paddingBottom: exportBarHeight + 16 } : undefined}
+      >
+        {/* Before a source loads there is no export bar, so errors show here. */}
+        {!sourceFile && errorAlert}
+        {statusPanel}
 
-        {phaseText && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="rounded-lg border bg-muted/30 px-4 py-3"
-          >
-            <div className="flex items-center gap-3 text-sm font-medium">
-              {isBusy && (
-                <LoaderCircle
-                  className="h-4 w-4 animate-spin text-primary"
-                  aria-hidden="true"
-                />
-              )}
-              <span>{phaseText}</span>
-              {isExporting && (
-                <span className="ml-auto font-mono tabular-nums">{progress}%</span>
-              )}
-            </div>
-            {isExporting && (
-              <div
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={progress}
-                className="mt-3 h-2 overflow-hidden rounded-full bg-secondary"
-              >
-                <div
-                  className="h-full rounded-full bg-primary transition-[width]"
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
-            )}
-          </div>
-        )}
-
-        <div
-          className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]"
-          aria-busy={isExporting}
-        >
-            <div className="min-w-0 space-y-5">
-              <Card role="region" aria-labelledby="studio-preview-heading">
-                <CardHeader className="pb-4">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div>
-                      <CardTitle id="studio-preview-heading" className="flex items-center gap-2 text-lg">
-                        <Crop className="h-5 w-5" aria-hidden="true" />
-                        {t('common.tools.mp4GifStudio.page.editor.preview')}
-                      </CardTitle>
-                      {sourceFile && (
-                        <div className="mt-2 flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
-                          <FileVideo2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                          <span className="truncate">{sourceFile.name}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="shrink-0">{formatStudioBytes(sourceFile.size)}</span>
-                        </div>
-                      )}
-                    </div>
-                    {sourceFile && (
-                      <div className="flex shrink-0 flex-wrap gap-2">
-                        <label
-                          htmlFor={UPLOAD_ID}
-                          tabIndex={isBusy ? -1 : 0}
-                          role="button"
-                          aria-disabled={isBusy}
-                          onKeyDown={(event) => {
-                            if (event.key !== 'Enter' && event.key !== ' ') return
-                            event.preventDefault()
-                            if (!isBusy) event.currentTarget.control?.click()
-                          }}
-                          className={`${buttonVariants({ variant: 'outline', size: 'sm' })} ${isBusy ? 'pointer-events-none opacity-50' : ''}`}
-                        >
-                          {t('common.tools.mp4GifStudio.page.replace')}
-                        </label>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={isBusy}
-                          onClick={clearCurrentSource}
-                        >
-                          <RotateCcw className="mr-2 h-4 w-4" aria-hidden="true" />
-                          {t('common.tools.mp4GifStudio.page.startOver')}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                  <CardDescription>
-                    {metadata
-                      ? t('common.tools.mp4GifStudio.page.crop.hint')
-                      : t('common.tools.mp4GifStudio.page.supportedFormats')}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
+        <div className="min-w-0 space-y-5" aria-busy={isExporting}>
+          <Card role="region" aria-labelledby="studio-preview-heading">
+            <CardHeader className="pb-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <CardTitle id="studio-preview-heading" className="flex items-center gap-2 text-lg">
+                    <Crop className="h-5 w-5" aria-hidden="true" />
+                    {t('common.tools.mp4GifStudio.page.editor.preview')}
+                  </CardTitle>
                   {sourceFile && (
+                    <div className="mt-2 flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+                      <FileVideo2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{sourceFile.name}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="shrink-0">{formatStudioBytes(sourceFile.size)}</span>
+                    </div>
+                  )}
+                </div>
+                {sourceFile && (
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    <label
+                      htmlFor={UPLOAD_ID}
+                      tabIndex={isBusy ? -1 : 0}
+                      role="button"
+                      aria-disabled={isBusy}
+                      onKeyDown={(event) => {
+                        if (event.key !== 'Enter' && event.key !== ' ') return
+                        event.preventDefault()
+                        if (!isBusy) event.currentTarget.control?.click()
+                      }}
+                      className={`${buttonVariants({ variant: 'outline', size: 'sm' })} ${isBusy ? 'pointer-events-none opacity-50' : ''}`}
+                    >
+                      {t('common.tools.mp4GifStudio.page.replace')}
+                    </label>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isBusy}
+                      onClick={clearCurrentSource}
+                    >
+                      <RotateCcw className="mr-2 h-4 w-4" aria-hidden="true" />
+                      {t('common.tools.mp4GifStudio.page.startOver')}
+                    </Button>
+                  </div>
+                )}
+              </div>
+              <CardDescription>
+                {metadata
+                  ? t('common.tools.mp4GifStudio.page.crop.hint')
+                  : t('common.tools.mp4GifStudio.page.supportedFormats')}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {sourceFile && (
+                <FileUploadButton
+                  key={uploadKey}
+                  id={UPLOAD_ID}
+                  accept={STUDIO_UPLOAD_ACCEPT}
+                  onFileSelect={(file) => void handleSourceFile(file)}
+                  label={t('common.tools.mp4GifStudio.page.upload')}
+                  disabled={isBusy}
+                  className="hidden"
+                />
+              )}
+              <div className="overflow-hidden rounded-xl bg-zinc-950 p-3 sm:p-5">
+                {sourceFile && !metadata ? (
+                  <div className="flex aspect-video items-center justify-center text-zinc-300">
+                    <LoaderCircle className="mr-3 h-5 w-5 animate-spin" aria-hidden="true" />
+                    <span>{phaseText || t('common.tools.mp4GifStudio.page.status.analyzing')}</span>
+                  </div>
+                ) : metadata && previewUrl ? (
+                  <div className="mx-auto max-w-full" style={stageStyle}>
+                  <CropOverlay
+                    value={crop}
+                    onChange={setCrop}
+                    labels={cropLabels}
+                    disabled={isExporting}
+                  >
+                    {previewKind === 'video' ? (
+                      <video
+                        ref={previewRef}
+                        src={previewUrl}
+                        aria-label={t('common.tools.mp4GifStudio.page.editor.preview')}
+                        className="h-full w-full object-contain"
+                        playsInline
+                        preload="metadata"
+                        onLoadedMetadata={(event) => {
+                          event.currentTarget.currentTime = trimRange[0]
+                          event.currentTarget.playbackRate = speed
+                        }}
+                        onTimeUpdate={handlePreviewTimeUpdate}
+                        onPlay={() => setIsPlaying(true)}
+                        onPause={() => setIsPlaying(false)}
+                        onEnded={() => setIsPlaying(false)}
+                      />
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={previewUrl}
+                        alt={t('common.tools.mp4GifStudio.page.editor.preview')}
+                        className="h-full w-full object-contain"
+                      />
+                    )}
+                  </CropOverlay>
+                  </div>
+                ) : (
+                  <div className="mx-auto max-w-2xl py-4 text-zinc-100">
                     <FileUploadButton
                       key={uploadKey}
                       id={UPLOAD_ID}
                       accept={STUDIO_UPLOAD_ACCEPT}
                       onFileSelect={(file) => void handleSourceFile(file)}
                       label={t('common.tools.mp4GifStudio.page.upload')}
-                      disabled={isBusy}
-                      className="hidden"
+                      disabled={isBusy || isRecording}
+                      className="mt-0 [&>label]:border-zinc-600 [&>label]:hover:bg-zinc-900"
                     />
-                  )}
-                  <div className="overflow-hidden rounded-xl bg-zinc-950 p-3 sm:p-5">
-                    {sourceFile && !metadata ? (
-                      <div className="flex aspect-video items-center justify-center text-zinc-300">
-                        <LoaderCircle className="mr-3 h-5 w-5 animate-spin" aria-hidden="true" />
-                        <span>{phaseText || t('common.tools.mp4GifStudio.page.status.analyzing')}</span>
-                      </div>
-                    ) : metadata && previewUrl ? (
-                      <div className="mx-auto max-w-full" style={stageStyle}>
-                      <CropOverlay
-                        value={crop}
-                        onChange={setCrop}
-                        labels={cropLabels}
-                        disabled={isExporting}
-                      >
-                        {previewKind === 'video' ? (
-                          <video
-                            ref={previewRef}
-                            src={previewUrl}
-                            aria-label={t('common.tools.mp4GifStudio.page.editor.preview')}
-                            className="h-full w-full object-contain"
-                            playsInline
-                            preload="metadata"
-                            onLoadedMetadata={(event) => {
-                              event.currentTarget.currentTime = trimRange[0]
-                              event.currentTarget.playbackRate = speed
-                            }}
-                            onTimeUpdate={handlePreviewTimeUpdate}
-                            onPlay={() => setIsPlaying(true)}
-                            onPause={() => setIsPlaying(false)}
-                            onEnded={() => setIsPlaying(false)}
-                          />
-                        ) : (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={previewUrl}
-                            alt={t('common.tools.mp4GifStudio.page.editor.preview')}
-                            className="h-full w-full object-contain"
-                          />
-                        )}
-                      </CropOverlay>
-                      </div>
-                    ) : (
-                      <div className="mx-auto max-w-2xl py-4 text-zinc-100">
-                        <FileUploadButton
-                          key={uploadKey}
-                          id={UPLOAD_ID}
-                          accept={STUDIO_UPLOAD_ACCEPT}
-                          onFileSelect={(file) => void handleSourceFile(file)}
-                          label={t('common.tools.mp4GifStudio.page.upload')}
-                          disabled={isBusy}
-                          className="mt-0 [&>label]:border-zinc-600 [&>label]:hover:bg-zinc-900"
-                        />
-                        <p className="mt-4 text-center text-sm text-zinc-400">
-                          {t('common.tools.mp4GifStudio.page.privacy')}
-                        </p>
-                      </div>
-                    )}
+                    <div className="mt-4 flex flex-col items-center gap-2">
+                      <span className="text-xs uppercase tracking-wide text-zinc-500">
+                        {t('common.tools.mp4GifStudio.page.recorder.or')}
+                      </span>
+                      <ScreenRecorder
+                        onRecorded={(file) => void handleSourceFile(file)}
+                        onRecordingChange={(recording) => {
+                          setIsRecording(recording)
+                          if (recording) setErrorMessage('')
+                        }}
+                        onError={setErrorMessage}
+                        disabled={isBusy}
+                      />
+                    </div>
+                    <p className="mt-4 text-center text-sm text-zinc-400">
+                      {t('common.tools.mp4GifStudio.page.privacy')}
+                    </p>
                   </div>
+                )}
+              </div>
 
-                  <div className="mt-4 flex flex-wrap items-center gap-3">
+              {metadata && (
+                <>
+                  <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
                     <Button
                       type="button"
                       variant="outline"
@@ -1353,91 +1386,47 @@ export default function Mp4GifStudioPage() {
                         </strong>
                       </span>
                     )}
+                    <PlaybackSeekBar
+                      range={trimRange}
+                      value={currentTime}
+                      onSeek={handleSeek}
+                      label={t('common.tools.mp4GifStudio.page.editor.playbackPosition')}
+                      disabled={!metadata || isExporting || previewKind !== 'video'}
+                      className="basis-full"
+                    />
                   </div>
-                </CardContent>
-              </Card>
 
-              <Card role="region" aria-labelledby="studio-timeline-heading">
-                <CardHeader className="pb-4">
-                  <CardTitle id="studio-timeline-heading" className="flex items-center gap-2 text-lg">
-                    <Scissors className="h-5 w-5" aria-hidden="true" />
-                    {t('common.tools.mp4GifStudio.page.editor.timeline')}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <TimeRangeControl
-                    duration={metadata?.duration ?? 0}
-                    value={trimRange}
-                    onChange={handleTrimChange}
-                    disabled={!metadata || isExporting}
-                    labels={{
-                      range: t('common.tools.mp4GifStudio.page.editor.timeline'),
-                      start: t('common.tools.mp4GifStudio.page.editor.startTime'),
-                      end: t('common.tools.mp4GifStudio.page.editor.endTime'),
-                      selection: t('common.tools.mp4GifStudio.page.editor.selectedDuration'),
-                    }}
-                  />
-                </CardContent>
-              </Card>
+                  <section
+                    aria-labelledby="studio-timeline-heading"
+                    className="mt-5 border-t pt-5"
+                  >
+                    <h3
+                      id="studio-timeline-heading"
+                      className="mb-3 flex items-center gap-2 font-semibold"
+                    >
+                      <Scissors className="h-4 w-4" aria-hidden="true" />
+                      {t('common.tools.mp4GifStudio.page.editor.timeline')}
+                    </h3>
+                    <TimeRangeControl
+                      duration={metadata?.duration ?? 0}
+                      value={trimRange}
+                      onChange={handleTrimChange}
+                      disabled={!metadata || isExporting}
+                      labels={{
+                        range: t('common.tools.mp4GifStudio.page.editor.timeline'),
+                        start: t('common.tools.mp4GifStudio.page.editor.startTime'),
+                        end: t('common.tools.mp4GifStudio.page.editor.endTime'),
+                        selection: t('common.tools.mp4GifStudio.page.editor.selectedDuration'),
+                      }}
+                    />
+                  </section>
+                </>
+              )}
+            </CardContent>
+          </Card>
 
-              <Card role="region" aria-labelledby="studio-source-heading">
-                <CardHeader className="pb-4">
-                  <CardTitle id="studio-source-heading" className="text-lg">
-                    {t('common.tools.mp4GifStudio.page.source.title')}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3">
-                    <div>
-                      <dt className="text-muted-foreground">
-                        {t('common.tools.mp4GifStudio.page.source.fileSize')}
-                      </dt>
-                      <dd className="mt-1 font-medium">
-                        {sourceFile ? formatStudioBytes(sourceFile.size) : '-'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">
-                        {t('common.tools.mp4GifStudio.page.source.resolution')}
-                      </dt>
-                      <dd className="mt-1 font-medium">
-                        {metadata ? `${metadata.width} × ${metadata.height}` : '-'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">
-                        {t('common.tools.mp4GifStudio.page.source.duration')}
-                      </dt>
-                      <dd className="mt-1 font-medium">
-                        {metadata ? formatStudioTime(metadata.duration) : '-'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">
-                        {t('common.tools.mp4GifStudio.page.source.frameRate')}
-                      </dt>
-                      <dd className="mt-1 font-medium">
-                        {metadata ? `${metadata.fps.toFixed(2)} FPS` : '-'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">
-                        {t('common.tools.mp4GifStudio.page.source.audio')}
-                      </dt>
-                      <dd className="mt-1 font-medium">
-                        {metadata?.hasAudio
-                          ? t('common.tools.mp4GifStudio.page.source.yes')
-                          : metadata
-                            ? t('common.tools.mp4GifStudio.page.source.no')
-                            : '-'}
-                      </dd>
-                    </div>
-                  </dl>
-                </CardContent>
-              </Card>
-            </div>
-
-            <aside className="min-w-0 space-y-5 lg:sticky lg:top-5 lg:self-start">
+          {metadata && (
+            <>
               <Card role="region" aria-labelledby="studio-edit-heading">
                 <CardHeader className="pb-4">
                   <CardTitle id="studio-edit-heading" className="flex items-center gap-2 text-lg">
@@ -1485,121 +1474,58 @@ export default function Mp4GifStudioPage() {
                       className="h-2 w-full cursor-pointer accent-primary disabled:cursor-not-allowed"
                     />
                   </div>
-
-                  <div className="space-y-3 border-t pt-5">
-                    <div className="flex items-center justify-between gap-3">
-                      <h3 className="font-medium">
-                        {t('common.tools.mp4GifStudio.page.crop.title')}
-                      </h3>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={isExporting}
-                        onClick={() => setCrop(FULL_CROP)}
-                      >
-                        {t('common.tools.mp4GifStudio.page.crop.reset')}
-                      </Button>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      {(['x', 'y', 'width', 'height'] as const).map((field) => (
-                        <div key={field} className="space-y-1.5">
-                          <Label htmlFor={`studio-crop-${field}`}>
-                            {t(`common.tools.mp4GifStudio.page.crop.${field}`)} (%)
-                          </Label>
-                          <Input
-                            id={`studio-crop-${field}`}
-                            type="number"
-                            min={field === 'width' || field === 'height' ? 5 : 0}
-                            max={100}
-                            step={0.1}
-                            value={Number(crop[field].toFixed(1))}
-                            disabled={isExporting}
-                            onChange={(event) =>
-                              updateCropField(field, event.currentTarget.valueAsNumber)
-                            }
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
                 </CardContent>
               </Card>
 
-              <Card role="region" aria-labelledby="studio-export-heading">
-                <CardHeader className="pb-4">
-                  <CardTitle id="studio-export-heading" className="flex items-center gap-2 text-lg">
-                    <Gauge className="h-5 w-5" aria-hidden="true" />
-                    {t('common.tools.mp4GifStudio.page.export.title')}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-5">
-                  <fieldset disabled={isExporting} className="space-y-2">
-                    <legend className="mb-2 text-sm font-medium">
-                      {t('common.tools.mp4GifStudio.page.export.outputFormat')}
-                    </legend>
-                    <RadioGroup
-                      value={format}
-                      onValueChange={handleFormatChange}
-                      className="grid grid-cols-3 gap-2"
-                      aria-label={t('common.tools.mp4GifStudio.page.export.outputFormat')}
-                    >
-                      {(['mp4', 'gif', 'webp'] as const).map((option) => (
-                        <Label
-                          key={option}
-                          htmlFor={`studio-format-${option}`}
-                          className={`flex cursor-pointer items-center justify-center gap-2 rounded-md border px-2 py-2.5 text-sm font-semibold transition-colors ${
-                            format === option
-                              ? 'border-primary bg-primary/10 text-primary'
-                              : 'hover:bg-muted'
-                          }`}
-                        >
-                          <RadioGroupItem
-                            id={`studio-format-${option}`}
-                            value={option}
-                            className="sr-only"
-                          />
-                          {option.toUpperCase()}
-                        </Label>
-                      ))}
-                    </RadioGroup>
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                      {t(`common.tools.mp4GifStudio.page.export.${format}Description`)}
-                    </p>
-                  </fieldset>
+              <CollapsibleSection
+                title={t('common.tools.mp4GifStudio.page.crop.fineTune')}
+                icon={<Crop className="h-5 w-5" aria-hidden="true" />}
+                data-testid="studio-crop-fine-tune"
+              >
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={isExporting}
+                    onClick={() => setCrop(FULL_CROP)}
+                  >
+                    {t('common.tools.mp4GifStudio.page.crop.reset')}
+                  </Button>
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {(['x', 'y', 'width', 'height'] as const).map((field) => (
+                    <div key={field} className="space-y-1.5">
+                      <Label htmlFor={`studio-crop-${field}`}>
+                        {t(`common.tools.mp4GifStudio.page.crop.${field}`)} (%)
+                      </Label>
+                      <Input
+                        id={`studio-crop-${field}`}
+                        type="number"
+                        min={field === 'width' || field === 'height' ? 5 : 0}
+                        max={100}
+                        step={0.1}
+                        value={Number(crop[field].toFixed(1))}
+                        disabled={isExporting}
+                        onChange={(event) =>
+                          updateCropField(field, event.currentTarget.valueAsNumber)
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+              </CollapsibleSection>
 
+              <CollapsibleSection
+                title={t('common.tools.mp4GifStudio.page.advanced.title')}
+                icon={<SlidersHorizontal className="h-5 w-5" aria-hidden="true" />}
+                data-testid="studio-advanced"
+              >
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                                      {t(`common.tools.mp4GifStudio.page.export.${format}Description`)}
+                                    </p>
                   {format === 'mp4' && (
-                    <div className="space-y-5 border-t pt-5">
-                      <div className="space-y-1.5">
-                        <Label htmlFor="studio-encoder-engine">
-                          {t('common.tools.mp4GifStudio.page.engine.title')}
-                        </Label>
-                        <Select
-                          value={encoderEngine}
-                          onValueChange={(value) =>
-                            setEncoderEngine(value === 'ffmpeg' ? 'ffmpeg' : 'auto')
-                          }
-                          disabled={isExporting}
-                        >
-                          <SelectTrigger id="studio-encoder-engine">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="auto">
-                              {t('common.tools.mp4GifStudio.page.engine.auto')}
-                            </SelectItem>
-                            <SelectItem value="ffmpeg">
-                              {t('common.tools.mp4GifStudio.page.engine.ffmpeg')}
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
-                        <p className="text-xs leading-relaxed text-muted-foreground">
-                          {webCodecsAvailable
-                            ? t('common.tools.mp4GifStudio.page.engine.autoHint')
-                            : t('common.tools.mp4GifStudio.page.engine.unavailableHint')}
-                        </p>
-                      </div>
-
+                    <div className="space-y-5">
                       <fieldset className="space-y-3">
                         <legend className="text-sm font-medium">
                           {t('common.tools.mp4GifStudio.page.export.rateControl')}
@@ -1706,50 +1632,6 @@ export default function Mp4GifStudioPage() {
                         </Select>
                       </div>
 
-                      <div className="space-y-1.5">
-                        <Label htmlFor="studio-preset">
-                          {t('common.tools.mp4GifStudio.page.export.encodingPreset')}
-                        </Label>
-                        <Select
-                          value={mp4Preset}
-                          onValueChange={(value) =>
-                            setMp4Preset(value as StudioMp4Preset)
-                          }
-                          disabled={isExporting}
-                        >
-                          <SelectTrigger id="studio-preset">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="auto">
-                              {t('common.tools.mp4GifStudio.page.export.presetAuto')}
-                            </SelectItem>
-                            <SelectItem value="ultrafast">
-                              {t('common.tools.mp4GifStudio.page.export.presetUltrafast')}
-                            </SelectItem>
-                            <SelectItem value="veryfast">
-                              {t('common.tools.mp4GifStudio.page.export.presetVeryfast')}
-                            </SelectItem>
-                            <SelectItem value="medium">
-                              {t('common.tools.mp4GifStudio.page.export.presetMedium')}
-                            </SelectItem>
-                            <SelectItem value="slow">
-                              {t('common.tools.mp4GifStudio.page.export.presetSlow')}{' '}
-                              ({t('common.tools.mp4GifStudio.page.export.ffmpegCommandRecommended')})
-                            </SelectItem>
-                            <SelectItem value="veryslow">
-                              {t('common.tools.mp4GifStudio.page.export.presetVeryslow')}{' '}
-                              ({t('common.tools.mp4GifStudio.page.export.ffmpegCommandRecommended')})
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
-                        {encoderEngine === 'auto' && webCodecsAvailable && (
-                          <p className="text-xs leading-relaxed text-muted-foreground">
-                            {t('common.tools.mp4GifStudio.page.export.presetFfmpegOnly')}
-                          </p>
-                        )}
-                      </div>
-
                       <div className="flex items-center gap-2">
                         <Checkbox
                           id="studio-include-audio"
@@ -1796,7 +1678,7 @@ export default function Mp4GifStudioPage() {
                   )}
 
                   {format === 'gif' && (
-                    <div className="space-y-5 border-t pt-5">
+                    <div className="space-y-5">
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-3">
                           <Label htmlFor="studio-gif-fps">
@@ -1961,7 +1843,7 @@ export default function Mp4GifStudioPage() {
                   )}
 
                   {format === 'webp' && (
-                    <div className="space-y-5 border-t pt-5">
+                    <div className="space-y-5">
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-3">
                           <Label htmlFor="studio-webp-fps">
@@ -2049,35 +1931,6 @@ export default function Mp4GifStudioPage() {
                       </div>
                     </div>
                   )}
-
-                  <div className="flex items-center gap-2">
-                    <Checkbox
-                      id="studio-auto-download"
-                      checked={autoDownload}
-                      disabled={isExporting}
-                      onCheckedChange={(checked) => setAutoDownload(checked === true)}
-                    />
-                    <Label htmlFor="studio-auto-download" className="cursor-pointer">
-                      {t('common.tools.mp4GifStudio.page.export.autoDownload')}
-                    </Label>
-                  </div>
-                  <Button
-                    type="button"
-                    className="w-full"
-                    size="lg"
-                    disabled={
-                      isExporting ||
-                      !outputGeometry ||
-                      (exceedsMemoryLimit && !canTryBrowserExport)
-                    }
-                    onClick={() => void handleExport()}
-                    data-testid="studio-export-button"
-                  >
-                    {isExporting && (
-                      <LoaderCircle className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
-                    )}
-                    {t('common.tools.mp4GifStudio.page.export.exportButton')} {format.toUpperCase()}
-                  </Button>
                   {estimatedMemoryBytes > 0 && (
                     <p
                       className={
@@ -2096,9 +1949,65 @@ export default function Mp4GifStudioPage() {
                       )}
                     </p>
                   )}
+              </CollapsibleSection>
+
+              <Card role="region" aria-labelledby="studio-source-heading">
+                <CardHeader className="pb-4">
+                  <CardTitle id="studio-source-heading" className="text-lg">
+                    {t('common.tools.mp4GifStudio.page.source.title')}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3">
+                    <div>
+                      <dt className="text-muted-foreground">
+                        {t('common.tools.mp4GifStudio.page.source.fileSize')}
+                      </dt>
+                      <dd className="mt-1 font-medium">
+                        {sourceFile ? formatStudioBytes(sourceFile.size) : '-'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">
+                        {t('common.tools.mp4GifStudio.page.source.resolution')}
+                      </dt>
+                      <dd className="mt-1 font-medium">
+                        {metadata ? `${metadata.width} × ${metadata.height}` : '-'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">
+                        {t('common.tools.mp4GifStudio.page.source.duration')}
+                      </dt>
+                      <dd className="mt-1 font-medium">
+                        {metadata ? formatStudioTime(metadata.duration) : '-'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">
+                        {t('common.tools.mp4GifStudio.page.source.frameRate')}
+                      </dt>
+                      <dd className="mt-1 font-medium">
+                        {metadata ? `${metadata.fps.toFixed(2)} FPS` : '-'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">
+                        {t('common.tools.mp4GifStudio.page.source.audio')}
+                      </dt>
+                      <dd className="mt-1 font-medium">
+                        {metadata?.hasAudio
+                          ? t('common.tools.mp4GifStudio.page.source.yes')
+                          : metadata
+                            ? t('common.tools.mp4GifStudio.page.source.no')
+                            : '-'}
+                      </dd>
+                    </div>
+                  </dl>
                 </CardContent>
               </Card>
-            </aside>
+            </>
+          )}
         </div>
 
         {result && result.settings === settings && resultUrl && (
@@ -2108,14 +2017,30 @@ export default function Mp4GifStudioPage() {
                 {t('common.tools.mp4GifStudio.page.result.title')}
               </CardTitle>
               <CardDescription>
-                {result.geometry.width} × {result.geometry.height} ·{' '}
+                {result.format !== 'ogg' && (
+                  <>
+                    {result.geometry.width} × {result.geometry.height} ·{' '}
+                  </>
+                )}
                 {formatStudioTime(result.effectiveDuration)} ·{' '}
                 {formatStudioBytes(result.size)}
               </CardDescription>
+              {result.webmFallback && (
+                <p className="text-sm text-muted-foreground" data-testid="studio-webm-fallback">
+                  {t('common.tools.mp4GifStudio.page.result.webmFallback')}
+                </p>
+              )}
             </CardHeader>
             <CardContent className="grid gap-5 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
               <div className="overflow-hidden rounded-lg border bg-zinc-950 p-3">
-                {result.format === 'mp4' ? (
+                {result.format === 'ogg' ? (
+                  <audio
+                    src={resultUrl}
+                    controls
+                    aria-label={t('common.tools.mp4GifStudio.page.result.previewAlt')}
+                    className="w-full"
+                  />
+                ) : result.format === 'mp4' ? (
                   <video
                     src={resultUrl}
                     controls
@@ -2156,44 +2081,101 @@ export default function Mp4GifStudioPage() {
           </Card>
         )}
 
-        {nativeFfmpegCommand && (
-          <Card role="region" aria-labelledby="studio-command-heading">
-            <CardHeader>
-              <CardTitle id="studio-command-heading">
-                {t('common.tools.mp4GifStudio.page.command.title')}
-              </CardTitle>
-              <CardDescription>
-                {t('common.tools.mp4GifStudio.page.command.description')}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="relative rounded-lg border bg-zinc-950 p-4 pr-14 text-zinc-100">
-                <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all font-mono text-xs leading-6 sm:text-sm">
-                  <code>{nativeFfmpegCommand}</code>
-                </pre>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="icon"
-                  className="absolute right-3 top-3"
-                  aria-label={t('common.tools.mp4GifStudio.page.command.copy')}
-                  title={t('common.tools.mp4GifStudio.page.command.copy')}
-                  onClick={() => void handleCopyFfmpegCommand()}
+        {sourceFile && (
+          <div
+            role="region"
+            aria-labelledby="studio-export-heading"
+            data-testid="studio-export-bar"
+            ref={exportBarRef}
+            className="fixed inset-x-0 bottom-0 z-40 border-t bg-background shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
+          >
+            {errorMessage && (
+              <div className="mx-auto max-w-5xl px-4 pt-3">{errorAlert}</div>
+            )}
+            <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+              <h2 id="studio-export-heading" className="sr-only">
+                {t('common.tools.mp4GifStudio.page.export.title')}
+              </h2>
+              <fieldset disabled={isExporting} className="min-w-0">
+                <legend className="sr-only">
+                  {t('common.tools.mp4GifStudio.page.export.outputFormat')}
+                </legend>
+                <RadioGroup
+                  value={format}
+                  onValueChange={handleFormatChange}
+                  className="grid grid-cols-4 gap-1.5"
+                  aria-label={t('common.tools.mp4GifStudio.page.export.outputFormat')}
                 >
-                  {commandCopied ? (
-                    <Check className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Copy className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </Button>
+                  {(['mp4', 'gif', 'webp', 'ogg'] as const).map((option) => {
+                    // Ogg is audio only, so it needs a source with an audio track.
+                    const unavailable = option === 'ogg' && !metadata?.hasAudio
+                    return (
+                    <Label
+                      key={option}
+                      htmlFor={`studio-format-${option}`}
+                      title={
+                        option === 'ogg'
+                          ? t('common.tools.mp4GifStudio.page.export.oggAudioOnly')
+                          : undefined
+                      }
+                      className={`flex items-center justify-center rounded-md border px-3 py-2 text-sm font-semibold transition-colors ${
+                        unavailable
+                          ? 'cursor-not-allowed opacity-50'
+                          : format === option
+                            ? 'cursor-pointer border-primary bg-primary/10 text-primary'
+                            : 'cursor-pointer hover:bg-muted'
+                      }`}
+                    >
+                      <RadioGroupItem
+                        id={`studio-format-${option}`}
+                        value={option}
+                        disabled={unavailable}
+                        className="sr-only"
+                      />
+                      {option.toUpperCase()}
+                    </Label>
+                    )
+                  })}
+                </RadioGroup>
+              </fieldset>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="studio-auto-download"
+                  checked={autoDownload}
+                  disabled={isExporting}
+                  onCheckedChange={(checked) => setAutoDownload(checked === true)}
+                />
+                <Label htmlFor="studio-auto-download" className="cursor-pointer text-sm">
+                  {t('common.tools.mp4GifStudio.page.export.autoDownload')}
+                </Label>
               </div>
-              <p className="mt-3 text-sm text-muted-foreground">
-                {commandCopied
-                  ? t('common.tools.mp4GifStudio.page.command.copied')
-                  : t('common.tools.mp4GifStudio.page.command.hint')}
-              </p>
-            </CardContent>
-          </Card>
+              {exceedsMemoryLimit && (
+                <p className="basis-full text-xs text-destructive sm:order-last">
+                  {t('common.tools.mp4GifStudio.page.export.estimatedMemory')}:{' '}
+                  {formatStudioBytes(estimatedMemoryBytes)} /{' '}
+                  {formatStudioBytes(MAX_ESTIMATED_MEMORY_BYTES)}
+                </p>
+              )}
+              <Button
+                type="button"
+                size="lg"
+                className="ml-auto min-w-40 bg-primary text-primary-foreground hover:bg-primary/90"
+                disabled={
+                  isExporting ||
+                  !outputGeometry ||
+                  (exceedsMemoryLimit && !canTryBrowserExport)
+                }
+                onClick={() => void handleExport()}
+                data-testid="studio-export-button"
+              >
+                {isExporting && (
+                  <LoaderCircle className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+                )}
+                {t('common.tools.mp4GifStudio.page.export.exportButton')} {format.toUpperCase()}
+                {isExporting && <span className="ml-2 font-mono tabular-nums">{progress}%</span>}
+              </Button>
+            </div>
+          </div>
         )}
       </div>
     </UtilsLayout>

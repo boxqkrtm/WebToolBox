@@ -22,7 +22,7 @@
     "licenses": {
       "title": "开源许可证",
       "description": "WebToolBox 使用以下开源软件构建。",
-      "runtimeNote": "FFmpeg 和 Gifsicle 在运行时从 jsDelivr CDN 获取，并以 WebAssembly 形式完全在浏览器中运行，文件不会离开您的设备。",
+      "runtimeNote": "FFmpeg 和 Gifsicle 由本站直接提供，并以 WebAssembly 形式完全在浏览器中运行，文件不会离开您的设备。",
       "licenseLabel": "许可证",
       "websiteLabel": "网站",
       "sourceLabel": "源代码"
@@ -235,17 +235,30 @@
       },
       "mp4GifStudio": {
         "title": "MP4, GIF Studio",
-        "description": "编辑视频和 GIF，并导出为 MP4、GIF 或动态 WebP。",
+        "description": "录制屏幕或编辑视频和 GIF，并导出为 MP4、GIF 或动态 WebP。",
         "page": {
           "upload": "上传视频、GIF 或 WebP",
           "supportedFormats": "支持的格式：MP4、WebM、MOV、MKV、AVI、M4V、GIF、WebP",
           "privacy": "文件仅在浏览器中处理，不会上传到服务器。",
+          "recorder": {
+            "or": "或",
+            "start": "录制屏幕",
+            "recording": "正在录制",
+            "paused": "已暂停",
+            "pause": "暂停",
+            "resume": "继续",
+            "stop": "停止录制",
+            "duration": "录制时长",
+            "startFailed": "无法开始屏幕录制。请检查屏幕共享权限后重试。",
+            "empty": "没有录制到任何内容。请重新录制。"
+          },
           "replace": "更换文件",
           "startOver": "重新开始",
           "status": {
             "loadingEngine": "正在加载编辑引擎...",
             "analyzing": "正在分析媒体...",
             "preparingPreview": "正在准备预览...",
+            "convertingSource": "正在用浏览器转换源文件...",
             "ready": "已可编辑",
             "exporting": "正在导出...",
             "optimizingGif": "正在优化GIF...",
@@ -258,6 +271,7 @@
             "fileTooLarge": "文件过大。请选择小于 {size} 的文件。",
             "analysisFailed": "无法分析此文件。请尝试其他视频、GIF 或 WebP 文件。",
             "exportFailed": "无法导出文件。请尝试其他导出设置。",
+            "codecUnsupported": "此浏览器无法转换该视频的编码。请使用最新版 Chrome、Edge、Firefox 或 Safari。",
             "memoryRisk": "预计峰值内存为 {estimate}，超过 {limit} 的安全上限。请缩短片段，或降低分辨率、帧率或输出比例。"
           },
           "source": {
@@ -275,6 +289,7 @@
             "preview": "预览",
             "play": "播放",
             "pause": "暂停",
+            "playbackPosition": "播放位置",
             "timeline": "时间轴",
             "startTime": "开始时间",
             "endTime": "结束时间",
@@ -302,7 +317,11 @@
               "bottom": "底部调整大小控制点",
               "bottomLeft": "左下调整大小控制点",
               "left": "左侧调整大小控制点"
-            }
+            },
+            "fineTune": "裁剪微调"
+          },
+          "advanced": {
+            "title": "高级设置"
           },
           "export": {
             "title": "导出",
@@ -310,6 +329,8 @@
             "mp4Description": "适合视频播放，并可包含音频。",
             "gifDescription": "兼容性广泛的无音频动画格式。",
             "webpDescription": "体积较小的无音频动态图片格式。",
+            "oggDescription": "仅音频：将裁剪并调整速度后的音频导出为 Opus (128 kbps) Ogg 文件。编码设置固定，画面裁剪和缩放不适用。",
+            "oggAudioOnly": "仅音频（需要带音频的源文件）",
             "videoBitrate": "视频比特率",
             "rateControl": "码率控制",
             "rateControlBitrate": "比特率",
@@ -320,14 +341,6 @@
             "estimatedMemory": "预计峰值内存",
             "frameRate": "帧率",
             "sourceFrameRate": "源文件帧率",
-            "encodingPreset": "编码预设",
-            "presetAuto": "自动（最快方式）",
-            "presetUltrafast": "极速",
-            "presetVeryfast": "高速",
-            "presetMedium": "均衡",
-            "presetSlow": "慢速",
-            "presetVeryslow": "非常慢",
-            "ffmpegCommandRecommended": "建议使用FFmpeg命令",
             "includeAudio": "包含音频",
             "audioBitrate": "音频比特率",
             "colorCount": "颜色数量",
@@ -349,16 +362,10 @@
             "compressionLevel": "压缩级别",
             "lossless": "无损",
             "exportButton": "导出文件",
-            "autoDownload": "导出完成后自动下载",
-            "presetFfmpegOnly": "手动选择预设时始终使用 FFmpeg 编码。自动模式会先使用浏览器编码器，不可用时回退到 FFmpeg 超快预设。",
+            "autoDownload": "自动下载",
             "memoryBrowserHint": "此限制仅在回退到 FFmpeg 时适用。会先尝试浏览器编码器。"
           },
           "engine": {
-            "title": "编码引擎",
-            "auto": "自动（优先使用浏览器硬件加速）",
-            "ffmpeg": "仅使用 FFmpeg（WebAssembly）",
-            "autoHint": "自动模式使用浏览器内置的 WebCodecs 编码器生成 MP4，设备支持时会使用硬件加速。如果浏览器无法处理该文件或设置，则改用 FFmpeg。GIF 和 WebP 始终使用 FFmpeg。",
-            "unavailableHint": "此浏览器不支持 WebCodecs，将使用 FFmpeg 编码。",
             "usedLabel": "编码器",
             "resultBrowserHardware": "浏览器 WebCodecs（硬件加速）",
             "resultBrowser": "浏览器 WebCodecs",
@@ -368,14 +375,8 @@
             "title": "导出完成",
             "outputSize": "输出文件大小",
             "download": "下载",
-            "previewAlt": "已导出媒体预览"
-          },
-          "command": {
-            "title": "FFmpeg 命令",
-            "description": "如需更快处理，可使用原生FFmpeg运行相同的编辑设置。",
-            "copy": "复制FFmpeg命令",
-            "copied": "命令已复制。",
-            "hint": "将源文件放在当前文件夹中，然后把此命令粘贴到终端。"
+            "previewAlt": "已导出媒体预览",
+            "webmFallback": "此浏览器无法编码 MP4 (H.264)，因此已导出免专利费的 WebM (VP9 + Opus)。"
           }
         }
       },
@@ -605,23 +606,6 @@
       "tetrioReplayEditor": {
         "title": "Tetrio回放编辑器",
         "description": "编辑Tetrio回放文件"
-      },
-      "videoRecorder": {
-        "title": "视频录制",
-        "description": "录制、停止、暂停和保存屏幕",
-        "page": {
-          "recordingSetup": "录制设置",
-          "preview": "预览",
-          "durationLabel": "时长：",
-          "start": "开始录制",
-          "pause": "暂停",
-          "stop": "停止",
-          "resume": "继续",
-          "download": "下载"
-        },
-        "aria": {
-          "duration": "录制时长"
-        }
       }
     }
   },

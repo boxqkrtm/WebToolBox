@@ -53,7 +53,7 @@ export async function decodeWebpSource(file: Blob): Promise<DecodedWebpSource> {
   return decodeStillWithBitmap(file);
 }
 
-export async function writeDecodedWebpAsMp4(
+export async function writeDecodedWebpAsWebm(
   ffmpeg: FFmpeg,
   source: DecodedWebpSource,
   outputName: string,
@@ -84,15 +84,20 @@ export async function writeDecodedWebpAsMp4(
       "vfr",
       "-pix_fmt",
       "yuv420p",
+      // Near-lossless VP8 keeps the frames royalty-free and readable by the FFmpeg core.
       "-c:v",
-      "libx264",
-      "-preset",
-      "ultrafast",
+      "libvpx",
+      "-deadline",
+      "realtime",
+      "-cpu-used",
+      "4",
+      "-crf",
+      "4",
+      "-b:v",
+      "50M",
       "-an",
-      "-movflags",
-      "+faststart",
       "-f",
-      "mp4",
+      "webm",
       outputName,
     ]);
     if (exitCode !== 0) {
