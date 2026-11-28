@@ -27,7 +27,10 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return 'en';
     };
 
-    if (!language || !translations[language]) {
+    // First visit: nothing stored yet, so the 'en' fallback must not count as a choice.
+    const hasStoredLanguage = window.localStorage.getItem('language') !== null;
+
+    if (!hasStoredLanguage || !language || !translations[language]) {
       const detectedLang = detectLanguage();
       setLanguageState(detectedLang);
     }

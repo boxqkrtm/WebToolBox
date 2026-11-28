@@ -44,6 +44,15 @@ test.describe('Language Detection Tests', () => {
     await expect(page.locator('h1')).toHaveText('Web Utils');
   });
 
+  test('should keep a stored language over the browser language', async ({ page }) => {
+    await page.evaluate(() => localStorage.setItem('language', '"ja"'));
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+
+    const selectedLanguage = await page.evaluate(() => localStorage.getItem('language'));
+    expect(selectedLanguage).toBe('"ja"');
+  });
+
   test('should switch to Japanese language', async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('networkidle');
@@ -84,3 +93,18 @@ test.describe('Language Detection Tests', () => {
   });
 });
 
+test.describe('First Visit Language Detection', () => {
+  test.use({ colorScheme: 'light', locale: 'ko-KR' });
+
+  test('should detect the browser language on first visit', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => localStorage.clear());
+
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+
+    await expect(page.locator('h1')).toHaveText('웹 유틸');
+    const selectedLanguage = await page.evaluate(() => localStorage.getItem('language'));
+    expect(selectedLanguage).toBe('"ko"');
+  });
+});
