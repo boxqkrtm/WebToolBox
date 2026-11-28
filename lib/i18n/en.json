@@ -497,7 +497,7 @@
             "compressionLevel": "Compression level",
             "lossless": "Lossless",
             "exportButton": "Export file",
-            "autoDownload": "Download automatically when export completes",
+            "autoDownload": "Auto-download",
             "memoryBrowserHint": "This limit applies only if export falls back to FFmpeg. The browser encoder is tried first."
           },
           "engine": {

@@ -138,24 +138,27 @@ test.describe('MP4, GIF Studio layout', () => {
     await exportBar.getByText('GIF', { exact: true }).click()
     await expect(page.getByTestId('studio-export-button')).toHaveText(/GIF$/)
 
-    // Status and the export progress bar live in the export bar, not at the top of the page.
-    await expect(exportBar.getByTestId('studio-status')).toContainText('Ready to edit')
-    await expect(page.getByTestId('studio-status')).toHaveCount(1)
+    // While exporting, the status and progress bar stick to the top, below the site header.
+    await expect(exportBar.getByTestId('studio-status')).toHaveCount(0)
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
     await page.evaluate(() => {
-      const bar = document.querySelector('[data-testid="studio-export-bar"]')!
       const observer = new MutationObserver(() => {
-        if (bar.querySelector('[role="progressbar"]')) {
-          document.body.dataset.sawBarProgress = 'true'
-          observer.disconnect()
-        }
+        const status = document.querySelector<HTMLElement>('[data-testid="studio-status"]')
+        if (!status?.querySelector('[role="progressbar"]')) return
+        const header = document.querySelector('header')!.getBoundingClientRect()
+        const box = status.getBoundingClientRect()
+        document.body.dataset.stickyProgress = String(
+          getComputedStyle(status).position === 'sticky' && box.top >= header.bottom && box.top < header.bottom + 40
+        )
+        observer.disconnect()
       })
-      observer.observe(bar, { childList: true, subtree: true })
+      observer.observe(document.body, { childList: true, subtree: true })
     })
     await page.locator('#studio-auto-download').uncheck()
     await page.getByTestId('studio-export-button').click()
     await expect(page.getByTestId('studio-result')).toBeVisible({ timeout: 150_000 })
-    await expect(page.locator('body')).toHaveAttribute('data-saw-bar-progress', 'true')
-    await expect(exportBar.getByTestId('studio-status')).toContainText('Export complete')
+    await expect(page.locator('body')).toHaveAttribute('data-sticky-progress', 'true')
+    await expect(page.getByTestId('studio-status')).toContainText('Export complete')
 
     // The page is padded so the end of the content is not hidden behind the taller bar.
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))

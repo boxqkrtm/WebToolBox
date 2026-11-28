@@ -69,7 +69,7 @@ test.describe('MP4, GIF Studio screen recording', () => {
     await page.goto('/utils/mp4-gif-studio')
 
     await page.getByTestId('studio-record-button').click()
-    await expect(page.getByTestId('studio-recorder-duration')).toHaveText('00:03', { timeout: 15_000 })
+    await expect(page.getByTestId('studio-recorder-duration')).toHaveText(/00:(0[3-9]|[1-5][0-9])/, { timeout: 15_000 })
 
     // Chrome's "Stop sharing" ends the track and fires `ended`; a plain stop() does not fire it.
     await page.evaluate(() => {

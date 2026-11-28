@@ -377,6 +377,7 @@ export default function Mp4GifStudioPage() {
   const [activeEngine, setActiveEngine] = useState<'browser' | 'ffmpeg' | null>(null)
 
   const [exportBarHeight, setExportBarHeight] = useState(96)
+  const [headerHeight, setHeaderHeight] = useState(0)
   const [result, setResult] = useState<ResultState | null>(null)
   const [resultUrl, setResultUrl] = useState('')
 
@@ -536,6 +537,15 @@ export default function Mp4GifStudioPage() {
         loadPromiseRef.current = null
       }
     }
+  }, [])
+
+  // The site header is sticky too; the status panel sticks just below it.
+  useEffect(() => {
+    const header = document.querySelector('header')
+    if (!header) return
+    const observer = new ResizeObserver(() => setHeaderHeight(header.offsetHeight))
+    observer.observe(header)
+    return () => observer.disconnect()
   }, [])
 
   // Keep the page padded by the fixed export bar's height, which grows with status and errors.
@@ -1151,12 +1161,16 @@ export default function Mp4GifStudioPage() {
     </Alert>
   ) : null
 
+  // While work runs, the status and progress bar stick below the site header.
   const statusPanel = phaseText ? (
     <div
       role="status"
       aria-live="polite"
       data-testid="studio-status"
-      className="rounded-lg border bg-muted/30 px-4 py-2"
+      className={`rounded-lg border px-4 py-2 ${
+        isBusy ? 'sticky z-30 bg-background shadow-sm' : 'bg-muted/30'
+      }`}
+      style={isBusy ? { top: headerHeight + 8 } : undefined}
     >
       <div className="flex items-center gap-3 text-sm font-medium">
         {isBusy && (
@@ -1193,9 +1207,9 @@ export default function Mp4GifStudioPage() {
         className="mx-auto max-w-5xl space-y-5"
         style={sourceFile ? { paddingBottom: exportBarHeight + 16 } : undefined}
       >
-        {/* Before a source loads there is no export bar, so status and errors show here. */}
+        {/* Before a source loads there is no export bar, so errors show here. */}
         {!sourceFile && errorAlert}
-        {!sourceFile && statusPanel}
+        {statusPanel}
 
         <div className="min-w-0 space-y-5" aria-busy={isExporting}>
           <Card role="region" aria-labelledby="studio-preview-heading">
@@ -2075,11 +2089,8 @@ export default function Mp4GifStudioPage() {
             ref={exportBarRef}
             className="fixed inset-x-0 bottom-0 z-40 border-t bg-background shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
           >
-            {(errorMessage || phaseText) && (
-              <div className="mx-auto max-w-5xl space-y-2 px-4 pt-3">
-                {errorAlert}
-                {statusPanel}
-              </div>
+            {errorMessage && (
+              <div className="mx-auto max-w-5xl px-4 pt-3">{errorAlert}</div>
             )}
             <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
               <h2 id="studio-export-heading" className="sr-only">

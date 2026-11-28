@@ -362,7 +362,7 @@
             "compressionLevel": "圧縮レベル",
             "lossless": "ロスレス",
             "exportButton": "ファイルを書き出す",
-            "autoDownload": "書き出し完了後に自動でダウンロード",
+            "autoDownload": "自動ダウンロード",
             "memoryBrowserHint": "この上限は FFmpeg に切り替わった場合のみ適用されます。まずブラウザーのエンコーダーを試します。"
           },
           "engine": {

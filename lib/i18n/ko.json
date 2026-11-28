@@ -362,7 +362,7 @@
             "compressionLevel": "압축 수준",
             "lossless": "무손실",
             "exportButton": "파일 내보내기",
-            "autoDownload": "내보내기 완료 후 자동으로 다운로드",
+            "autoDownload": "자동 다운로드",
             "memoryBrowserHint": "이 한도는 FFmpeg로 대체될 때만 적용됩니다. 브라우저 인코더를 먼저 시도합니다."
           },
           "engine": {
