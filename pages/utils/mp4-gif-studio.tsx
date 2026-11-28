@@ -81,11 +81,14 @@ import {
 } from '@/lib/media/mp4GifStudio'
 import {
   decodeWebpSource,
-  writeDecodedWebpAsMp4,
+  writeDecodedWebpAsWebm,
 } from '@/lib/media/webpSource'
 import {
   BrowserStudioAbortError,
+  BrowserStudioUnsupportedError,
+  canFfmpegDecodeSource,
   createBrowserPreviewProxy,
+  createFfmpegIntermediate,
   exportMp4WithBrowser,
   hasWebCodecsVideoSupport,
   probeBrowserStudioSource,
@@ -120,6 +123,7 @@ type StudioPhase =
   | 'loadingEngine'
   | 'analyzing'
   | 'preparingPreview'
+  | 'convertingSource'
   | 'ready'
   | 'exporting'
   | 'optimizing'
@@ -132,6 +136,8 @@ type ResultState = {
   effectiveDuration: number
   engine: ExportEngine
   fileName: string
+  /** MP4 requested, but the browser could not encode H.264, so the royalty-free WebM was made. */
+  webmFallback: boolean
   size: number
   settings: StudioSettings
 }
@@ -158,6 +164,7 @@ type BrowserSourceEntry = {
 
 const PHASE_KEYS: Record<Exclude<StudioPhase, 'idle'>, string> = {
   loadingEngine: 'common.tools.mp4GifStudio.page.status.loadingEngine',
+  convertingSource: 'common.tools.mp4GifStudio.page.status.convertingSource',
   analyzing: 'common.tools.mp4GifStudio.page.status.analyzing',
   preparingPreview: 'common.tools.mp4GifStudio.page.status.preparingPreview',
   ready: 'common.tools.mp4GifStudio.page.status.ready',
@@ -224,7 +231,7 @@ async function createFfmpegPreview(
     if (typeof proxyData === 'string') {
       throw new Error('Preview generation returned text output')
     }
-    return new Blob([proxyData], { type: 'video/mp4' })
+    return new Blob([proxyData], { type: 'video/webm' })
   } finally {
     await safeDelete(ffmpeg, proxyName)
   }
@@ -451,9 +458,13 @@ export default function Mp4GifStudioPage() {
     currentPhase === 'loadingEngine' ||
     currentPhase === 'analyzing' ||
     currentPhase === 'preparingPreview' ||
+    currentPhase === 'convertingSource' ||
     currentPhase === 'exporting' ||
     currentPhase === 'optimizing'
-  const isExporting = currentPhase === 'exporting' || currentPhase === 'optimizing'
+  const isExporting =
+    currentPhase === 'exporting' ||
+    currentPhase === 'convertingSource' ||
+    currentPhase === 'optimizing'
 
   const cropLabels = useMemo<CropOverlayLabels>(
     () => ({
@@ -505,7 +516,8 @@ export default function Mp4GifStudioPage() {
         metadata,
         settings,
         sourceFile.name,
-        outputName
+        outputName,
+        'native'
       )
       const ffmpegCommand = ['ffmpeg', ...plan.args.map(quoteFfmpegArgument)].join(' ')
       if (format === 'gif' && gifGifsicleLossy > 0) {
@@ -609,15 +621,33 @@ export default function Mp4GifStudioPage() {
       }
 
       const { sourceId, file, source } = current
+      // The core has no H.264/HEVC/AAC decoders: let the browser decode those into VP8/VP9 first.
+      const cachedBrowser = browserSourceRef.current
+      const browserSource =
+        cachedBrowser?.sourceId === sourceId ? cachedBrowser.source : null
+      const needsIntermediate =
+        browserSource?.kind === 'container' && !canFfmpegDecodeSource(browserSource)
       const inputName =
         source.extension === 'webp'
-          ? `studio-source-${sourceId}.mp4`
-          : `studio-source-${sourceId}.${source.extension}`
+          ? `studio-source-${sourceId}.webm`
+          : needsIntermediate
+            ? `studio-source-${sourceId}.mkv`
+            : `studio-source-${sourceId}.${source.extension}`
       const probeName = `studio-probe-${sourceId}.json`
 
       try {
         if (source.extension === 'webp') {
-          await writeDecodedWebpAsMp4(ffmpeg, await decodeWebpSource(file), inputName)
+          await writeDecodedWebpAsWebm(ffmpeg, await decodeWebpSource(file), inputName)
+        } else if (needsIntermediate && browserSource?.kind === 'container') {
+          setPhase('convertingSource')
+          const intermediate = await createFfmpegIntermediate(browserSource, {
+            signal: jobAbortRef.current?.signal,
+          })
+          if (sourceId !== jobIdRef.current) {
+            throw new Error('The studio source changed while the browser was converting it')
+          }
+          await ffmpeg.writeFile(inputName, new Uint8Array(await intermediate.arrayBuffer()))
+          setPhase(phaseAfterLoad)
         } else {
           await ffmpeg.writeFile(inputName, await fetchFile(file))
         }
@@ -827,7 +857,7 @@ export default function Mp4GifStudioPage() {
                 prepared.ffmpeg,
                 prepared.metadata,
                 prepared.inputName,
-                `studio-preview-${jobId}.mp4`
+                `studio-preview-${jobId}.webm`
               )
             } catch (error) {
               // GIF and WebP still preview natively as images.
@@ -994,6 +1024,7 @@ export default function Mp4GifStudioPage() {
       let engine: ExportEngine = 'ffmpeg'
       let geometry: StudioOutputGeometry | null = null
       let effectiveDuration = 0
+      let extension: string = format
 
       if (
         encoderEngine === 'auto' &&
@@ -1075,9 +1106,8 @@ export default function Mp4GifStudioPage() {
           throw new Error('FFmpeg returned an empty output')
         }
 
-        outputBlob = new Blob([outputData], {
-          type: getOutputMimeType(format),
-        })
+        outputBlob = new Blob([outputData], { type: plan.mimeType })
+        extension = plan.extension
         geometry = plan.geometry
         effectiveDuration = plan.effectiveDuration
 
@@ -1102,7 +1132,7 @@ export default function Mp4GifStudioPage() {
         throw new Error('Export finished without output geometry')
       }
 
-      const fileName = `${getBaseName(sourceFile.name)}-edited.${format}`
+      const fileName = `${getBaseName(sourceFile.name)}-edited.${extension}`
       const outputUrl = URL.createObjectURL(outputBlob)
       setResultUrl(outputUrl)
       setResult({
@@ -1111,6 +1141,7 @@ export default function Mp4GifStudioPage() {
         effectiveDuration,
         engine,
         fileName,
+        webmFallback: format === 'mp4' && extension === 'webm',
         size: outputBlob.size,
         settings: snapshot,
       })
@@ -1122,7 +1153,11 @@ export default function Mp4GifStudioPage() {
       console.error(error)
       setProgress(0)
       setPhase('ready')
-      setErrorMessage(t('common.tools.mp4GifStudio.page.errors.exportFailed'))
+      setErrorMessage(
+        error instanceof BrowserStudioUnsupportedError
+          ? t('common.tools.mp4GifStudio.page.errors.codecUnsupported')
+          : t('common.tools.mp4GifStudio.page.errors.exportFailed')
+      )
     } finally {
       setActiveEngine(null)
       if (ffmpeg && progressLogHandler) {
@@ -2123,6 +2158,11 @@ export default function Mp4GifStudioPage() {
                 {formatStudioTime(result.effectiveDuration)} ·{' '}
                 {formatStudioBytes(result.size)}
               </CardDescription>
+              {result.webmFallback && (
+                <p className="text-sm text-muted-foreground" data-testid="studio-webm-fallback">
+                  {t('common.tools.mp4GifStudio.page.result.webmFallback')}
+                </p>
+              )}
             </CardHeader>
             <CardContent className="grid gap-5 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
               <div className="overflow-hidden rounded-lg border bg-zinc-950 p-3">

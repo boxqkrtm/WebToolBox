@@ -258,6 +258,7 @@
             "loadingEngine": "正在加载编辑引擎...",
             "analyzing": "正在分析媒体...",
             "preparingPreview": "正在准备预览...",
+            "convertingSource": "正在用浏览器转换源文件...",
             "ready": "已可编辑",
             "exporting": "正在导出...",
             "optimizingGif": "正在优化GIF...",
@@ -270,6 +271,7 @@
             "fileTooLarge": "文件过大。请选择小于 {size} 的文件。",
             "analysisFailed": "无法分析此文件。请尝试其他视频、GIF 或 WebP 文件。",
             "exportFailed": "无法导出文件。请尝试其他导出设置。",
+            "codecUnsupported": "此浏览器无法转换该视频的编码。请使用最新版 Chrome、Edge、Firefox 或 Safari。",
             "memoryRisk": "预计峰值内存为 {estimate}，超过 {limit} 的安全上限。请缩短片段，或降低分辨率、帧率或输出比例。"
           },
           "source": {
@@ -367,15 +369,15 @@
             "lossless": "无损",
             "exportButton": "导出文件",
             "autoDownload": "导出完成后自动下载",
-            "presetFfmpegOnly": "手动选择预设时始终使用 FFmpeg 编码。自动模式会先使用浏览器编码器，不可用时回退到 FFmpeg 超快预设。",
+            "presetFfmpegOnly": "手动选择预设时始终使用 FFmpeg 编码，并导出免专利费的 WebM (VP9 + Opus)。自动模式会先尝试浏览器的 MP4 编码器。",
             "memoryBrowserHint": "此限制仅在回退到 FFmpeg 时适用。会先尝试浏览器编码器。"
           },
           "engine": {
             "title": "编码引擎",
             "auto": "自动（优先使用浏览器硬件加速）",
-            "ffmpeg": "仅使用 FFmpeg（WebAssembly）",
-            "autoHint": "自动模式使用浏览器内置的 WebCodecs 编码器生成 MP4，设备支持时会使用硬件加速。如果浏览器无法处理该文件或设置，则改用 FFmpeg。GIF 和 WebP 始终使用 FFmpeg。",
-            "unavailableHint": "此浏览器不支持 WebCodecs，将使用 FFmpeg 编码。",
+            "ffmpeg": "仅使用 FFmpeg (WebAssembly)，输出 WebM",
+            "autoHint": "自动模式使用浏览器内置的 WebCodecs 编码器生成 MP4 (H.264)，设备支持时会使用硬件加速。如果浏览器无法生成 MP4，则由 FFmpeg 导出免专利费的 WebM (VP9 + Opus)。GIF 和 WebP 始终使用 FFmpeg。",
+            "unavailableHint": "此浏览器不支持 WebCodecs，因此由 FFmpeg 导出免专利费的 WebM (VP9 + Opus)，而不是 MP4。",
             "usedLabel": "编码器",
             "resultBrowserHardware": "浏览器 WebCodecs（硬件加速）",
             "resultBrowser": "浏览器 WebCodecs",
@@ -385,11 +387,12 @@
             "title": "导出完成",
             "outputSize": "输出文件大小",
             "download": "下载",
-            "previewAlt": "已导出媒体预览"
+            "previewAlt": "已导出媒体预览",
+            "webmFallback": "此浏览器无法编码 MP4 (H.264)，因此已导出免专利费的 WebM (VP9 + Opus)。"
           },
           "command": {
             "title": "FFmpeg 命令",
-            "description": "如需更快处理，可使用原生FFmpeg运行相同的编辑设置。",
+            "description": "如需更快处理，请在本机 FFmpeg 中运行相同的编辑 (H.264 + AAC MP4)。",
             "copy": "复制FFmpeg命令",
             "copied": "命令已复制。",
             "hint": "将源文件放在当前文件夹中，然后把此命令粘贴到终端。"

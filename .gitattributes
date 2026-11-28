@@ -1,0 +1,5 @@
+*.sh text eol=lf
+*.wasm binary
+# Vendored builds are kept byte-for-byte.
+public/ffmpeg/** -text
+public/vendor/** -text

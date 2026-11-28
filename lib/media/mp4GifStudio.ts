@@ -1,5 +1,8 @@
-export const FFMPEG_CORE_BASE_URL =
-  "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd";
+/**
+ * Self-hosted, royalty-free LGPL FFmpeg core (no H.264/HEVC/AAC code).
+ * Built by scripts/ffmpeg-wasm/build.sh; H.264 and AAC are left to the browser.
+ */
+export const FFMPEG_CORE_BASE_URL = "/ffmpeg";
 
 export const MAX_SOURCE_BYTES = 500 * 1024 * 1024;
 export const MAX_ESTIMATED_MEMORY_BYTES = 1024 * 1024 * 1024;
@@ -78,10 +81,17 @@ export type StudioOutputGeometry = {
   height: number;
 };
 
+/**
+ * "wasm" builds arguments for the royalty-free in-browser core (MP4 output becomes WebM with
+ * VP9 + Opus); "native" builds the command shown for a regular FFmpeg install (H.264 + AAC MP4).
+ */
+export type StudioCommandTarget = "wasm" | "native";
+
 export type StudioExportPlan = {
   args: string[];
   format: StudioOutputFormat;
-  mimeType: "video/mp4" | "image/gif" | "image/webp";
+  extension: "mp4" | "webm" | "gif" | "webp";
+  mimeType: "video/mp4" | "video/webm" | "image/gif" | "image/webp";
   geometry: StudioOutputGeometry;
   effectiveDuration: number;
 };
@@ -89,6 +99,7 @@ export type StudioExportPlan = {
 type ProbeStream = {
   index?: unknown;
   codec_type?: unknown;
+  codec_name?: unknown;
   width?: unknown;
   height?: unknown;
   duration?: unknown;
@@ -137,8 +148,9 @@ const MIN_AUDIO_BITRATE_KBPS = 32;
 const MAX_AUDIO_BITRATE_KBPS = 512;
 const NUMBER_PRECISION = 6;
 
-const MIME_TYPES: Record<StudioOutputFormat, StudioExportPlan["mimeType"]> = {
+const MIME_TYPES: Record<StudioExportPlan["extension"], StudioExportPlan["mimeType"]> = {
   mp4: "video/mp4",
+  webm: "video/webm",
   gif: "image/gif",
   webp: "image/webp",
 };
@@ -148,13 +160,27 @@ export function buildStudioProbeCommand(input: string, output: string): string[]
     "-v",
     "error",
     "-show_entries",
-    "format=duration:stream=index,codec_type,width,height,duration,avg_frame_rate,r_frame_rate:stream_tags=rotate:stream_side_data=rotation:stream_disposition=attached_pic",
+    "format=duration:stream=index,codec_type,codec_name,width,height,duration,avg_frame_rate,r_frame_rate:stream_tags=rotate:stream_side_data=rotation:stream_disposition=attached_pic",
     "-of",
     "json",
     input,
     "-o",
     output,
   ];
+}
+
+/** Decoders compiled into the royalty-free core (scripts/ffmpeg-wasm/components.sh). */
+const FFMPEG_VIDEO_DECODERS = new Set([
+  "vp8", "vp9", "theora", "gif", "webp", "png", "apng", "mjpeg", "bmp", "ffv1", "rawvideo",
+]);
+const FFMPEG_AUDIO_DECODER_PATTERN = /^(opus|vorbis|flac|mp3|pcm_\w+)$/;
+
+/** Streams without a codec name (older probes, tests) are assumed decodable. */
+function isDecodableStream(stream: ProbeStream): boolean {
+  if (typeof stream.codec_name !== "string") return true;
+  return stream.codec_type === "audio"
+    ? FFMPEG_AUDIO_DECODER_PATTERN.test(stream.codec_name)
+    : FFMPEG_VIDEO_DECODERS.has(stream.codec_name);
 }
 
 export function parseStudioProbe(raw: string): StudioMediaMetadata {
@@ -172,7 +198,7 @@ export function parseStudioProbe(raw: string): StudioMediaMetadata {
 
   const streams = document.streams.filter(isProbeStream);
   const videoStream = streams.find((stream) => {
-    if (stream.codec_type !== "video" || isAttachedPicture(stream)) {
+    if (stream.codec_type !== "video" || isAttachedPicture(stream) || !isDecodableStream(stream)) {
       return false;
     }
 
@@ -212,8 +238,12 @@ export function parseStudioProbe(raw: string): StudioMediaMetadata {
 
   const rotation = readRotation(videoStream);
   const swapsAxes = rotation === 90 || rotation === 270;
+  // Audio the core cannot decode is treated as missing rather than failing the whole source.
   const audioStream = streams.find(
-    (stream) => stream.codec_type === "audio" && readStreamIndex(stream.index) !== null
+    (stream) =>
+      stream.codec_type === "audio" &&
+      isDecodableStream(stream) &&
+      readStreamIndex(stream.index) !== null
   );
   const audioStreamIndex = audioStream ? readStreamIndex(audioStream.index) : null;
 
@@ -250,18 +280,20 @@ export function buildStudioPreviewCommand(
     "-vf",
     `scale=${width}:${height}:flags=lanczos`,
     "-c:v",
-    "libx264",
-    "-preset",
-    "ultrafast",
+    "libvpx",
+    "-deadline",
+    "realtime",
+    "-cpu-used",
+    "8",
     "-crf",
     "32",
+    "-b:v",
+    "2M",
     "-pix_fmt",
     "yuv420p",
     "-an",
-    "-movflags",
-    "+faststart",
     "-f",
-    "mp4",
+    "webm",
     output,
   ];
 }
@@ -277,10 +309,12 @@ export function buildStudioExportPlan(
   metadata: StudioMediaMetadata,
   settings: StudioSettings,
   input: string,
-  output: string
+  output: string,
+  target: StudioCommandTarget = "wasm"
 ): StudioExportPlan {
   const transform = buildStudioTransform(metadata, settings);
   let args: string[];
+  let extension: StudioExportPlan["extension"] = transform.snapshot.format;
 
   switch (transform.snapshot.format) {
     case "gif":
@@ -291,14 +325,20 @@ export function buildStudioExportPlan(
       break;
     case "mp4":
     default:
-      args = buildMp4ExportArgs(metadata, transform, input, output);
+      if (target === "native") {
+        args = buildMp4ExportArgs(metadata, transform, input, output);
+      } else {
+        args = buildWebmExportArgs(metadata, transform, input, output);
+        extension = "webm";
+      }
       break;
   }
 
   return {
     args,
     format: transform.snapshot.format,
-    mimeType: MIME_TYPES[transform.snapshot.format],
+    extension,
+    mimeType: MIME_TYPES[extension],
     geometry: transform.geometry,
     effectiveDuration: transform.effectiveDuration,
   };
@@ -358,6 +398,20 @@ export function buildStudioMp4TranscodePlan(
 /** x264 preset FFmpeg should use; "auto" falls back to the fastest one. */
 export function resolveFfmpegMp4Preset(preset: StudioMp4Preset): StudioFfmpegMp4Preset {
   return preset === "auto" ? "ultrafast" : preset;
+}
+
+/** libvpx-vp9 deadline and speed that roughly match each x264 preset's speed/quality trade-off. */
+const VP9_SPEEDS: Record<StudioFfmpegMp4Preset, { deadline: "realtime" | "good"; cpuUsed: number }> = {
+  ultrafast: { deadline: "realtime", cpuUsed: 8 },
+  veryfast: { deadline: "realtime", cpuUsed: 6 },
+  medium: { deadline: "good", cpuUsed: 4 },
+  slow: { deadline: "good", cpuUsed: 2 },
+  veryslow: { deadline: "good", cpuUsed: 1 },
+};
+
+/** Maps an x264-style CRF (0-51) onto libvpx's 0-63 quality scale. */
+export function toVp9Crf(crf: number): number {
+  return Math.round((clamp(crf, 0, 51) * 63) / 51);
 }
 
 export function estimateCrfBitrateKbps(
@@ -507,6 +561,83 @@ function buildMp4ExportArgs(
   }
 
   args.push("-movflags", "+faststart", "-f", "mp4", output);
+  return args;
+}
+
+/** Royalty-free fallback for MP4: VP9 + Opus in WebM, used by the in-browser FFmpeg core. */
+function buildWebmExportArgs(
+  metadata: StudioMediaMetadata,
+  transform: StudioTransform,
+  input: string,
+  output: string
+): string[] {
+  const { snapshot } = transform;
+  const videoLabel = "[studio_v]";
+  const audioStreamIndex = readStreamIndex(metadata.audioStreamIndex);
+  const includeAudio =
+    snapshot.mp4.includeAudio && metadata.hasAudio && audioStreamIndex !== null;
+  const filterParts = [
+    `${streamSpecifier(metadata.videoStreamIndex)}${buildVideoFilter(transform, snapshot.mp4.frameRate)}${videoLabel}`,
+  ];
+
+  if (includeAudio) {
+    filterParts.push(
+      `${streamSpecifier(audioStreamIndex as number)}atrim=start=${formatNumber(
+        snapshot.trimStart
+      )}:end=${formatNumber(snapshot.trimEnd)},asetpts=PTS-STARTPTS,${buildAtempoFilter(
+        snapshot.speed
+      )}[studio_a]`
+    );
+  }
+
+  const speed = VP9_SPEEDS[resolveFfmpegMp4Preset(snapshot.mp4.preset)];
+  const videoBitrate = snapshot.mp4.videoBitrateKbps;
+  const args = [
+    "-y",
+    "-i",
+    input,
+    "-filter_complex",
+    filterParts.join(";"),
+    "-map",
+    videoLabel,
+    "-c:v",
+    "libvpx-vp9",
+    "-deadline",
+    speed.deadline,
+    "-cpu-used",
+    `${speed.cpuUsed}`,
+  ];
+
+  if (snapshot.mp4.rateControl === "quality") {
+    args.push("-crf", `${toVp9Crf(snapshot.mp4.crf)}`, "-b:v", "0");
+  } else {
+    args.push(
+      "-b:v",
+      `${videoBitrate}k`,
+      "-maxrate",
+      `${videoBitrate}k`,
+      "-bufsize",
+      `${videoBitrate * 2}k`
+    );
+  }
+
+  args.push("-pix_fmt", "yuv420p");
+
+  if (includeAudio) {
+    args.push(
+      "-map",
+      "[studio_a]",
+      "-c:a",
+      "libopus",
+      "-b:a",
+      `${snapshot.mp4.audioBitrateKbps}k`,
+      "-shortest"
+    );
+  } else {
+    args.push("-an");
+  }
+
+  args.push("-f", "webm", output);
   return args;
 }
 

@@ -90,7 +90,7 @@ test.describe('MP4, GIF Studio', () => {
     await expect(page.getByTestId('studio-result-engine')).toContainText(/WebCodecs|FFmpeg/)
   })
 
-  test('exports a GIF to MP4 with the FFmpeg-only engine', async ({ page }) => {
+  test('exports a GIF to royalty-free WebM with the FFmpeg-only engine', async ({ page }) => {
     test.setTimeout(180_000)
     await page.goto('/utils/mp4-gif-studio')
     await page.locator('#mp4-gif-studio-upload').setInputFiles(createAnimatedGif())
@@ -99,12 +99,15 @@ test.describe('MP4, GIF Studio', () => {
     await page.locator('#studio-auto-download').uncheck()
     await page.getByText('Advanced settings').click()
     await page.locator('#studio-encoder-engine').click()
-    await page.getByRole('option', { name: 'FFmpeg (WebAssembly) only' }).click()
+    await page.getByRole('option', { name: /FFmpeg \(WebAssembly\) only/ }).click()
     await page.getByTestId('studio-export-button').click()
 
     await expect(page.getByTestId('studio-result')).toBeVisible({ timeout: 150_000 })
     await expect(page.getByTestId('studio-result-engine')).toContainText('FFmpeg (WebAssembly)')
     await expect(page.getByTestId('studio-result')).toContainText('64 × 48')
+    await expect(page.getByTestId('studio-webm-fallback')).toBeVisible()
+    await expect(page.getByTestId('studio-result').getByRole('link', { name: 'Download' }))
+      .toHaveAttribute('download', 'animated-color-edited.webm')
   })
 
   test('defaults to the auto preset and forces FFmpeg for an explicit preset', async ({ page }) => {

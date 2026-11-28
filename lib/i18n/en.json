@@ -393,6 +393,7 @@
             "loadingEngine": "Loading editing engine...",
             "analyzing": "Analyzing media...",
             "preparingPreview": "Preparing preview...",
+            "convertingSource": "Converting the source in the browser...",
             "ready": "Ready to edit",
             "exporting": "Exporting...",
             "optimizingGif": "Optimizing GIF...",
@@ -405,6 +406,7 @@
             "fileTooLarge": "This file is too large. Choose a file smaller than {size}.",
             "analysisFailed": "Could not analyze this file. Try another video, GIF, or WebP.",
             "exportFailed": "Could not export the file. Try different export settings.",
+            "codecUnsupported": "This browser cannot convert this video's codec. Try a recent Chrome, Edge, Firefox, or Safari.",
             "memoryRisk": "Estimated peak memory is {estimate}, above the safe limit of {limit}. Shorten the clip or reduce the resolution, frame rate, or output scale."
           },
           "source": {
@@ -502,15 +504,15 @@
             "lossless": "Lossless",
             "exportButton": "Export file",
             "autoDownload": "Download automatically when export completes",
-            "presetFfmpegOnly": "Choosing a specific preset always uses FFmpeg. Auto tries the browser encoder first, then falls back to FFmpeg ultrafast.",
+            "presetFfmpegOnly": "Choosing a specific preset always uses FFmpeg, which exports a royalty-free WebM (VP9 + Opus). Auto tries the browser's MP4 encoder first.",
             "memoryBrowserHint": "This limit applies only if export falls back to FFmpeg. The browser encoder is tried first."
           },
           "engine": {
             "title": "Encoding engine",
             "auto": "Auto (browser hardware acceleration first)",
-            "ffmpeg": "FFmpeg (WebAssembly) only",
-            "autoHint": "Auto encodes MP4 with the browser's built-in WebCodecs encoder, using hardware acceleration when the device supports it. If the browser cannot handle the file or settings, FFmpeg is used instead. GIF and WebP always use FFmpeg.",
-            "unavailableHint": "This browser does not support WebCodecs, so FFmpeg is used for encoding.",
+            "ffmpeg": "FFmpeg (WebAssembly) only, WebM output",
+            "autoHint": "Auto encodes MP4 (H.264) with the browser's built-in WebCodecs encoder, using hardware acceleration when the device supports it. If the browser cannot make the MP4, FFmpeg exports a royalty-free WebM (VP9 + Opus) instead. GIF and WebP always use FFmpeg.",
+            "unavailableHint": "This browser does not support WebCodecs, so FFmpeg exports a royalty-free WebM (VP9 + Opus) instead of MP4.",
             "usedLabel": "Encoder",
             "resultBrowserHardware": "Browser WebCodecs (hardware acceleration)",
             "resultBrowser": "Browser WebCodecs",
@@ -520,11 +522,12 @@
             "title": "Export complete",
             "outputSize": "Output size",
             "download": "Download",
-            "previewAlt": "Exported media preview"
+            "previewAlt": "Exported media preview",
+            "webmFallback": "This browser could not encode MP4 (H.264), so a royalty-free WebM (VP9 + Opus) was exported instead."
           },
           "command": {
             "title": "FFmpeg command",
-            "description": "Run the same edit with native FFmpeg for faster processing.",
+            "description": "Run the same edit with native FFmpeg for faster processing (H.264 + AAC MP4).",
             "copy": "Copy FFmpeg command",
             "copied": "Command copied.",
             "hint": "Place the source file in the current folder, then paste this command into your terminal."
