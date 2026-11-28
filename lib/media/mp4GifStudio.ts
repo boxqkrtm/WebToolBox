@@ -82,7 +82,10 @@ export type StudioOutputGeometry = {
 };
 
 export type StudioExportPlan = {
-  args: string[];
+  /** FFmpeg runs in order; the last one writes the output. */
+  passes: string[][];
+  /** Intermediate files the passes write, to delete afterwards. */
+  tempFiles: string[];
   format: StudioOutputFormat;
   extension: "mp4" | "webm" | "gif" | "webp" | "ogg";
   mimeType: "video/mp4" | "video/webm" | "image/gif" | "image/webp" | "audio/ogg";
@@ -304,6 +307,26 @@ export function getStudioOutputGeometry(
   return buildStudioTransform(metadata, settings).geometry;
 }
 
+/** GIFs larger than this on either side get a smaller default output scale. */
+export const GIF_DEFAULT_MAX_SIDE = 1024;
+
+/**
+ * Default output scale (%) for a format: 100, except GIF, which starts at the largest 5% step
+ * (the scale slider's step) that keeps both sides at or under GIF_DEFAULT_MAX_SIDE.
+ */
+export function getDefaultStudioScale(
+  metadata: StudioMediaMetadata,
+  crop: StudioCrop,
+  format: StudioOutputFormat
+): number {
+  if (format !== "gif") return 100;
+  const { width, height } = getPixelCrop(metadata, crop);
+  const longestSide = Math.max(width, height);
+  if (longestSide <= GIF_DEFAULT_MAX_SIDE) return 100;
+  const percent = Math.floor((GIF_DEFAULT_MAX_SIDE * 100) / longestSide / 5) * 5;
+  return clamp(percent, 25, 100);
+}
+
 export function buildStudioExportPlan(
   metadata: StudioMediaMetadata,
   settings: StudioSettings,
@@ -312,12 +335,18 @@ export function buildStudioExportPlan(
 ): StudioExportPlan {
   const transform = buildStudioTransform(metadata, settings);
   let args: string[];
+  let passes: string[][] | null = null;
+  const tempFiles: string[] = [];
   let extension: StudioExportPlan["extension"] = transform.snapshot.format;
 
   switch (transform.snapshot.format) {
-    case "gif":
-      args = buildGifExportArgs(metadata, transform, input, output);
+    case "gif": {
+      const palette = `${output}.palette.png`;
+      passes = buildGifExportPasses(metadata, transform, input, palette, output);
+      tempFiles.push(palette);
+      args = passes[passes.length - 1];
       break;
+    }
     case "webp":
       args = buildWebpExportArgs(metadata, transform, input, output);
       break;
@@ -333,7 +362,8 @@ export function buildStudioExportPlan(
   }
 
   return {
-    args,
+    passes: passes ?? [args],
+    tempFiles,
     format: transform.snapshot.format,
     extension,
     mimeType: MIME_TYPES[extension],
@@ -448,18 +478,19 @@ export function estimateStudioPeakMemoryBytes(
   const transform = buildStudioTransform(metadata, settings);
   const pixels = transform.geometry.width * transform.geometry.height;
   const frameRate =
-    transform.snapshot.format === "gif"
-      ? transform.snapshot.gif.fps
-      : transform.snapshot.format === "webp"
+    transform.snapshot.format === "webp"
         ? transform.snapshot.webp.fps
         : transform.snapshot.mp4.frameRate === "source"
           ? metadata.fps
           : transform.snapshot.mp4.frameRate;
   const frameCount = Math.ceil(transform.effectiveDuration * frameRate);
-  const workingFrames = pixels * 4 * (transform.snapshot.format === "gif" ? 12 : 8);
+  const workingFrames = pixels * 4 * 8;
 
   const coreAndRuntime = 256 * 1024 * 1024;
   const inputCopies = Math.max(0, sourceBytes) * 2.2;
+  if (transform.snapshot.format === "gif") {
+    return estimateGifPeakMemoryBytes(metadata, transform, coreAndRuntime + inputCopies);
+  }
   if (transform.snapshot.format === "ogg") {
     const audioBytes = (transform.effectiveDuration * OGG_AUDIO_BITRATE_KBPS * 1000) / 8;
     return Math.ceil(coreAndRuntime + inputCopies + audioBytes * 2.5);
@@ -469,17 +500,40 @@ export function estimateStudioPeakMemoryBytes(
   if (transform.snapshot.format === "mp4") {
     estimatedOutputBytes = estimateMp4Bytes(metadata, settings);
   } else {
-    const bytesPerPixel =
-      transform.snapshot.format === "gif"
-        ? 0.2
-        : transform.snapshot.webp.lossless
-          ? 0.5
-          : 0.15;
+    const bytesPerPixel = transform.snapshot.webp.lossless ? 0.5 : 0.15;
     estimatedOutputBytes = pixels * frameCount * bytesPerPixel;
   }
 
   const outputCopies = estimatedOutputBytes * 2.5;
   return Math.ceil(coreAndRuntime + inputCopies + workingFrames + outputCopies);
+}
+
+/**
+ * GIF peak memory with the two-pass palette export. Frames stream through both passes, so memory
+ * does not grow with the frame count; the output GIF does, and it exists several times at once.
+ */
+function estimateGifPeakMemoryBytes(
+  metadata: StudioMediaMetadata,
+  transform: StudioTransform,
+  baseBytes: number
+): number {
+  const { gif } = transform.snapshot;
+  const outputPixels = transform.geometry.width * transform.geometry.height;
+  // Decoder reference frames at source size (YUV 4:2:0), plus RGBA frames in the filter chain.
+  const decoderBytes = metadata.width * metadata.height * 1.5 * 10;
+  const filterBytes = outputPixels * 4 * 8;
+
+  const frameCount = Math.ceil(
+    (transform.effectiveDuration * gif.fps) / (gif.dropEverySecondFrame ? 2 : 1)
+  );
+  // LZW on 8-bit indices: about 0.1 B/px for screen content with ordered dithering,
+  // up to 0.3 B/px for noisy video with error diffusion.
+  const bytesPerPixel = gif.dither === "floyd_steinberg" || gif.dither === "sierra2_4a" ? 0.3 : 0.2;
+  const outputBytes = outputPixels * frameCount * bytesPerPixel;
+  // The core's file, the copy read out of it and the Blob; gifsicle holds its input and output too.
+  const outputCopies = gif.gifsicleLossy > 0 ? 5 : 3;
+
+  return Math.ceil(baseBytes + decoderBytes + filterBytes + outputBytes * outputCopies);
 }
 
 /** Royalty-free fallback for MP4: VP9 + Opus in WebM, used by the in-browser FFmpeg core. */
@@ -559,35 +613,68 @@ function buildWebmExportArgs(
   return args;
 }
 
-function buildGifExportArgs(
+/**
+ * Two passes: the first writes the palette as a PNG, the second maps the frames onto it. A single
+ * pass with split + palettegen has to hold every frame as RGBA until palettegen has seen the last
+ * one (about 1 GB for 10 s of 1572x918 at 15 FPS); two passes keep only a few frames in memory and
+ * produce the same GIF.
+ */
+function buildGifExportPasses(
   metadata: StudioMediaMetadata,
   transform: StudioTransform,
   input: string,
+  palette: string,
   output: string
-): string[] {
+): string[][] {
   const { gif } = transform.snapshot;
   const videoFilter = buildVideoFilter(transform, gif.fps);
   const optimizationFilters = [
     gif.dropEverySecondFrame ? "select='not(mod(n,2))'" : "",
     gif.removeDuplicateFrames ? "mpdecimate" : "",
   ].filter(Boolean);
-  const optimizedVideoFilter = [videoFilter, ...optimizationFilters].join(",");
+  const frames = `${streamSpecifier(metadata.videoStreamIndex)}${[
+    videoFilter,
+    ...optimizationFilters,
+  ].join(",")}`;
   const paletteUseOptions = [
     `dither=${gif.dither}`,
     gif.optimizeChangedRegions ? "diff_mode=rectangle" : "",
   ].filter(Boolean).join(":");
-  const filterComplex = `${streamSpecifier(
-    metadata.videoStreamIndex
-  )}${optimizedVideoFilter},split[studio_frames][studio_palette_source];[studio_palette_source]palettegen=max_colors=${
-    gif.colors
-  }[studio_palette];[studio_frames][studio_palette]paletteuse=${paletteUseOptions}[studio_v]`;
 
-  return [
+  // FFmpeg reports no progress until every output has started, and palettegen emits its one frame
+  // only at the end. So the palette output starts with a 16x16 placeholder made from the first
+  // frame (`-update 1` leaves only the real palette in the file), and the frames also go to a null
+  // output that reports progress. Every branch consumes frames as they arrive.
+  const palettePass = [
     "-y",
     "-i",
     input,
     "-filter_complex",
-    filterComplex,
+    `${frames},split=3[studio_progress][studio_palette_source][studio_first];` +
+      `[studio_palette_source]palettegen=max_colors=${gif.colors}[studio_palette];` +
+      "[studio_first]trim=end_frame=1,scale=16:16,format=bgra,setsar=1[studio_placeholder];" +
+      "[studio_placeholder][studio_palette]concat=n=2:v=1:a=0[studio_palette_file]",
+    "-map",
+    "[studio_progress]",
+    "-f",
+    "null",
+    "-",
+    "-map",
+    "[studio_palette_file]",
+    "-update",
+    "1",
+    "-f",
+    "image2",
+    palette,
+  ];
+  const encodePass = [
+    "-y",
+    "-i",
+    input,
+    "-i",
+    palette,
+    "-filter_complex",
+    `${frames}[studio_frames];[studio_frames][1:v]paletteuse=${paletteUseOptions}[studio_v]`,
     "-map",
     "[studio_v]",
     "-c:v",
@@ -599,6 +686,7 @@ function buildGifExportArgs(
     "gif",
     output,
   ];
+  return [palettePass, encodePass];
 }
 
 /** Audio only: the trimmed, speed-adjusted track as Opus in Ogg, with fixed encoder settings. */
