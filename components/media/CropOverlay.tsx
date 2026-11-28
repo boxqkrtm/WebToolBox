@@ -294,9 +294,9 @@ export function CropOverlay({
       aria-label={labels.group}
       aria-disabled={disabled || undefined}
       data-testid="crop-overlay"
-      className="relative h-full w-full overflow-hidden"
+      className="relative h-full w-full touch-none select-none"
     >
-      <div className="absolute inset-0">{children}</div>
+      <div className="absolute inset-0 overflow-hidden">{children}</div>
 
       <div
         aria-hidden="true"
@@ -374,7 +374,7 @@ export function CropOverlay({
           aria-label={labels[mode]}
           title={labels[mode]}
           disabled={disabled}
-          className={`group absolute z-20 flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 touch-none items-center justify-center rounded-sm bg-transparent p-0 ${cursor} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed`}
+          className={`group absolute z-20 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 touch-none items-center justify-center rounded-sm bg-transparent p-0 ${cursor} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed`}
           style={getHandleStyle(crop, mode)}
           onPointerDown={(event) => startGesture(event, mode)}
           onPointerMove={continueGesture}
@@ -387,7 +387,7 @@ export function CropOverlay({
         >
           <span
             aria-hidden="true"
-            className="h-3 w-3 rounded-sm border-2 border-primary bg-background shadow-sm transition-transform group-focus-visible:scale-125"
+            className="h-4 w-4 rounded-sm border-2 border-primary bg-background shadow-sm transition-transform group-focus-visible:scale-125"
           />
         </button>
       ))}

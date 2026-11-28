@@ -12,7 +12,7 @@ export function PageContainer({
   contentClassName,
 }: PageContainerProps) {
   return (
-    <div className={cn("px-1 py-4 sm:px-4 sm:py-6", className)}>
+    <div className={cn("px-4 py-4 sm:py-6", className)}>
       <div className={cn("mx-auto w-full max-w-[1080px]", contentClassName)}>
         {children}
       </div>

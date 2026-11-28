@@ -23,6 +23,7 @@ import {
   Scissors,
   Settings2,
   SlidersHorizontal,
+  Square,
 } from 'lucide-react'
 
 import CropOverlay from '@/components/media/CropOverlay'
@@ -77,6 +78,13 @@ import {
   getStudioOutputGeometry,
   parseStudioProbe,
 } from '@/lib/media/mp4GifStudio'
+import {
+  ETA_MIN_ELAPSED_MS,
+  addProgressSample,
+  estimateRemainingSeconds,
+  formatRemainingTime,
+} from '@/lib/media/exportEta'
+import type { ProgressSample } from '@/lib/media/exportEta'
 import {
   decodeWebpSource,
   writeDecodedWebpAsWebm,
@@ -325,6 +333,12 @@ export default function Mp4GifStudioPage() {
   const ffmpegSourceRef = useRef<FfmpegSource | null>(null)
   const browserSourceRef = useRef<BrowserSourceEntry | null>(null)
   const jobAbortRef = useRef<AbortController | null>(null)
+  /** Aborts the running export only; the source stays loaded. */
+  const exportAbortRef = useRef<AbortController | null>(null)
+  /** Set once the running export starts using FFmpeg, which only stops by terminating it. */
+  const exportUsesFfmpegRef = useRef(false)
+  const progressSamplesRef = useRef<ProgressSample[]>([])
+  const progressStartedAtRef = useRef(0)
   const jobIdRef = useRef(0)
   const exportIdRef = useRef(0)
   const previewRef = useRef<HTMLVideoElement>(null)
@@ -344,6 +358,8 @@ export default function Mp4GifStudioPage() {
   const [phase, setPhase] = useState<StudioPhase>('idle')
   const [errorMessage, setErrorMessage] = useState('')
   const [progress, setProgress] = useState(0)
+  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null)
+  const [isExportRunning, setIsExportRunning] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [isPlaying, setIsPlaying] = useState(false)
 
@@ -590,8 +606,13 @@ export default function Mp4GifStudioPage() {
    * the browser, so this only happens when FFmpeg is actually needed.
    */
   const prepareFfmpegSource = useCallback(
-    async (current: CurrentSource, phaseAfterLoad: StudioPhase) => {
+    async (
+      current: CurrentSource,
+      phaseAfterLoad: StudioPhase,
+      signal: AbortSignal | undefined = jobAbortRef.current?.signal
+    ) => {
       const ffmpeg = await ensureFfmpeg()
+      if (signal?.aborted) throw new BrowserStudioAbortError()
       setPhase(phaseAfterLoad)
 
       const cached = ffmpegSourceRef.current
@@ -625,14 +646,17 @@ export default function Mp4GifStudioPage() {
         if (source.extension === 'webp') {
           await writeDecodedWebpAsWebm(ffmpeg, await decodeWebpSource(file), inputName)
         } else if (needsIntermediate && browserSource?.kind === 'container') {
+          setProgress(0)
           setPhase('convertingSource')
           const intermediate = await createFfmpegIntermediate(browserSource, {
-            signal: jobAbortRef.current?.signal,
+            signal,
+            onProgress: (value) => setProgress(clamp(Math.floor(value * 100), 0, 99)),
           })
           if (sourceId !== jobIdRef.current) {
             throw new Error('The studio source changed while the browser was converting it')
           }
           await ffmpeg.writeFile(inputName, new Uint8Array(await intermediate.arrayBuffer()))
+          setProgress(0)
           setPhase(phaseAfterLoad)
         } else {
           await ffmpeg.writeFile(inputName, await fetchFile(file))
@@ -982,11 +1006,19 @@ export default function Mp4GifStudioPage() {
 
   const handleExport = useCallback(async () => {
     const current = currentSourceRef.current
-    if (!current || !sourceFile || !metadata || isExporting) return
+    if (!current || !sourceFile || !metadata || isBusy) return
 
     const snapshot = settings
     const outputName = `studio-output-${++exportIdRef.current}.${format}`
-    const signal = jobAbortRef.current?.signal
+    // Cancelling stops this export only; replacing the source still aborts it through jobAbortRef.
+    const abortController = new AbortController()
+    const sourceSignal = jobAbortRef.current?.signal
+    const abortExport = () => abortController.abort()
+    sourceSignal?.addEventListener('abort', abortExport, { once: true })
+    exportAbortRef.current = abortController
+    exportUsesFfmpegRef.current = false
+    const { signal } = abortController
+    setIsExportRunning(true)
     let ffmpeg: FFmpeg | null = null
     let progressLogHandler: LogEventCallback | null = null
     let tempFiles: string[] = []
@@ -1039,7 +1071,9 @@ export default function Mp4GifStudioPage() {
         }
 
         setActiveEngine('ffmpeg')
-        const prepared = await prepareFfmpegSource(current, 'exporting')
+        exportUsesFfmpegRef.current = true
+        const prepared = await prepareFfmpegSource(current, 'exporting', signal)
+        if (signal.aborted) throw new BrowserStudioAbortError()
         const activeFfmpeg = prepared.ffmpeg
         ffmpeg = activeFfmpeg
         const plan = buildStudioExportPlan(
@@ -1105,9 +1139,11 @@ export default function Mp4GifStudioPage() {
             // Keep the un-optimized FFmpeg output when gifsicle fails to load or run.
             console.error(optimizeError)
           }
+          if (signal.aborted) throw new BrowserStudioAbortError()
         }
       }
 
+      if (signal.aborted) throw new BrowserStudioAbortError()
       if (!geometry) {
         throw new Error('Export finished without output geometry')
       }
@@ -1129,7 +1165,9 @@ export default function Mp4GifStudioPage() {
       setPhase('complete')
       if (autoDownload) downloadStudioResult(outputUrl, fileName)
     } catch (error) {
-      if (error instanceof BrowserStudioAbortError) return
+      // A new source or the stop button took over the status; a terminated FFmpeg rejects
+      // with its own error, so the signal decides.
+      if (signal.aborted || error instanceof BrowserStudioAbortError) return
       console.error(error)
       setProgress(0)
       setPhase('ready')
@@ -1139,7 +1177,13 @@ export default function Mp4GifStudioPage() {
           : t('common.tools.mp4GifStudio.page.errors.exportFailed')
       )
     } finally {
-      setActiveEngine(null)
+      sourceSignal?.removeEventListener('abort', abortExport)
+      // After a cancel, a newer export may already own these.
+      if (exportAbortRef.current === abortController) {
+        exportAbortRef.current = null
+        setIsExportRunning(false)
+        setActiveEngine(null)
+      }
       if (ffmpeg && progressLogHandler) {
         ffmpeg.off('log', progressLogHandler)
       }
@@ -1154,13 +1198,62 @@ export default function Mp4GifStudioPage() {
     exceedsMemoryLimit,
     format,
     getBrowserSource,
-    isExporting,
+    isBusy,
     metadata,
     prepareFfmpegSource,
     settings,
     sourceFile,
     t,
   ])
+
+  const handleCancelExport = useCallback(() => {
+    const controller = exportAbortRef.current
+    if (!controller) return
+    exportAbortRef.current = null
+    controller.abort()
+    // FFmpeg.wasm cannot interrupt a running command, so stop its worker; the next export reloads it.
+    if (exportUsesFfmpegRef.current && ffmpegRef.current) {
+      ffmpegRef.current.terminate()
+      ffmpegRef.current = null
+      ffmpegSourceRef.current = null
+    }
+    setIsExportRunning(false)
+    setActiveEngine(null)
+    setProgress(0)
+    setPhase('ready')
+  }, [])
+
+  // Each progress phase (browser conversion, export) runs 0-100 on its own, so sampling restarts.
+  const progressPhase = isExporting ? currentPhase : null
+  useEffect(() => {
+    progressSamplesRef.current = []
+    progressStartedAtRef.current = performance.now()
+  }, [progressPhase])
+
+  useEffect(() => {
+    if (!progressPhase) return
+    progressSamplesRef.current = addProgressSample(progressSamplesRef.current, {
+      time: performance.now(),
+      percent: progress,
+    })
+  }, [progress, progressPhase])
+
+  // Refreshed every second so the estimate keeps counting down between progress reports.
+  useEffect(() => {
+    if (!progressPhase) return
+    const timer = window.setInterval(() => {
+      const now = performance.now()
+      setRemainingSeconds(
+        now - progressStartedAtRef.current < ETA_MIN_ELAPSED_MS
+          ? null
+          : estimateRemainingSeconds(progressSamplesRef.current, now)
+      )
+    }, 1000)
+    return () => {
+      window.clearInterval(timer)
+      setRemainingSeconds(null)
+    }
+  }, [progressPhase])
 
   const stageStyle = useMemo<CSSProperties | undefined>(() => {
     if (!metadata) return undefined
@@ -1189,13 +1282,40 @@ export default function Mp4GifStudioPage() {
       }`}
       style={isBusy ? { top: headerHeight + 8 } : undefined}
     >
-      <div className="flex items-center gap-3 text-sm font-medium">
+      {/* On narrow screens the time left, percentage, and stop button wrap below the text. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium">
         {isBusy && (
           <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
         )}
         <span>{phaseText}</span>
         {isExporting && (
-          <span className="ml-auto font-mono tabular-nums">{progress}%</span>
+          <div className="ml-auto flex shrink-0 items-center gap-3">
+            {remainingSeconds !== null && (
+              <span
+                data-testid="studio-eta"
+                className="text-muted-foreground tabular-nums"
+              >
+                {t('common.tools.mp4GifStudio.page.status.remaining').replace(
+                  '{time}',
+                  formatRemainingTime(remainingSeconds)
+                )}
+              </span>
+            )}
+            <span className="font-mono tabular-nums">{progress}%</span>
+          </div>
+        )}
+        {isExportRunning && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className={`h-7 shrink-0 gap-1 px-2 ${isExporting ? '' : 'ml-auto'}`}
+            data-testid="studio-cancel-export"
+            onClick={handleCancelExport}
+          >
+            <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+            {t('common.tools.mp4GifStudio.page.status.stop')}
+          </Button>
         )}
       </div>
       {isExporting && (
@@ -1293,7 +1413,7 @@ export default function Mp4GifStudioPage() {
                   className="hidden"
                 />
               )}
-              <div className="overflow-hidden rounded-xl bg-zinc-950 p-3 sm:p-5">
+              <div className="overflow-hidden rounded-xl bg-zinc-950 p-6">
                 {sourceFile && !metadata ? (
                   <div className="flex aspect-video items-center justify-center text-zinc-300">
                     <LoaderCircle className="mr-3 h-5 w-5 animate-spin" aria-hidden="true" />
@@ -2178,7 +2298,8 @@ export default function Mp4GifStudioPage() {
                 size="lg"
                 className="ml-auto min-w-40 bg-primary text-primary-foreground hover:bg-primary/90"
                 disabled={
-                  isExporting ||
+                  // Analysis and preview jobs share FFmpeg and set the phase when they finish.
+                  isBusy ||
                   !outputGeometry ||
                   (exceedsMemoryLimit && !canTryBrowserExport)
                 }
