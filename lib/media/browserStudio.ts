@@ -594,12 +594,23 @@ async function exportMp4Attempt(
   }
 
   const { speed } = plan
+  // H.264 needs even dimensions; this only rescales odd-sized sources, before the crop below.
+  const decodedWidth = toEven(source.metadata.width)
+  const decodedHeight = toEven(source.metadata.height)
+  const cropRegion = {
+    left: (plan.crop.left * decodedWidth) / source.metadata.width,
+    top: (plan.crop.top * decodedHeight) / source.metadata.height,
+    width: (plan.crop.width * decodedWidth) / source.metadata.width,
+    height: (plan.crop.height * decodedHeight) / source.metadata.height,
+  }
+  const frameCanvas = new OffscreenCanvas(plan.geometry.width, plan.geometry.height)
+  const frameContext = frameCanvas.getContext('2d')
+  if (!frameContext) throw new BrowserStudioUnsupportedError('OffscreenCanvas 2D is not available')
   await runContainerConversion(mb, source, output, {
     video: {
       codec: EXPORT_VIDEO_CODEC,
-      crop: plan.crop,
-      width: plan.geometry.width,
-      height: plan.geometry.height,
+      width: decodedWidth,
+      height: decodedHeight,
       fit: 'fill',
       // Frame-rate conversion runs on the input timeline, before the speed change below.
       frameRate: plan.frameRate === null ? undefined : plan.frameRate / speed,
@@ -607,14 +618,17 @@ async function exportMp4Attempt(
       hardwareAcceleration,
       forceTranscode: true,
       allowTransformationMetadata: false,
-      process:
-        speed === 1
-          ? undefined
-          : (sample: VideoSample) => {
-              sample.setTimestamp(sample.timestamp / speed)
-              sample.setDuration(sample.duration / speed)
-              return sample
-            },
+      // Crop and scale here instead of through Mediabunny's crop (see drawCroppedFrame).
+      process: (sample: VideoSample) => {
+        const frame = { width: sample.displayWidth, height: sample.displayHeight }
+        drawCroppedFrame(frameContext, frame, cropRegion, (dx, dy, dw, dh) =>
+          sample.draw(frameContext, dx, dy, dw, dh)
+        )
+        return new mb.VideoSample(frameCanvas, {
+          timestamp: sample.timestamp / speed,
+          duration: sample.duration / speed,
+        })
+      },
     },
     includeAudio: audioCodec !== null,
     audioCodec: audioCodec ?? undefined,
@@ -627,6 +641,22 @@ async function exportMp4Attempt(
     onProgress: options.onProgress,
   })
   return outputToBlob(output, audioPending ? 'video/x-matroska' : 'video/mp4')
+}
+
+/**
+ * Crops and scales a frame onto the whole canvas by drawing the full frame scaled and offset, never
+ * through a source rectangle: Safari ignores drawImage's source rectangle for a VideoFrame and
+ * squeezes the whole frame into the crop size.
+ */
+function drawCroppedFrame(
+  context: OffscreenCanvasRenderingContext2D,
+  frame: { width: number; height: number },
+  region: { left: number; top: number; width: number; height: number },
+  draw: (dx: number, dy: number, dWidth: number, dHeight: number) => void
+) {
+  const scaleX = context.canvas.width / region.width
+  const scaleY = context.canvas.height / region.height
+  draw(-region.left * scaleX, -region.top * scaleY, frame.width * scaleX, frame.height * scaleY)
 }
 
 async function runContainerConversion(
@@ -732,16 +762,13 @@ async function encodeImageFrames(
     quality: options.quality,
     hardwareAcceleration: options.hardwareAcceleration,
     transform: {
-      width: options.width,
-      height: options.height,
-      fit: 'fill',
-      crop: options.crop ?? undefined,
       frameRate: options.frameRate ?? undefined,
     },
   })
   output.addVideoTrack(videoSource, options.frameRate ? { frameRate: options.frameRate } : {})
 
-  const canvas = new OffscreenCanvas(metadata.width, metadata.height)
+  const canvas = new OffscreenCanvas(options.width, options.height)
+  const region = options.crop ?? { left: 0, top: 0, width: metadata.width, height: metadata.height }
   const context = canvas.getContext('2d')
   if (!context) throw new BrowserStudioUnsupportedError('OffscreenCanvas 2D is not available')
 
@@ -764,7 +791,10 @@ async function encodeImageFrames(
         // Transparent pixels become black, matching the FFmpeg path.
         context.fillStyle = '#000000'
         context.fillRect(0, 0, canvas.width, canvas.height)
-        context.drawImage(image, 0, 0)
+        const frame = { width: image.displayWidth, height: image.displayHeight }
+        drawCroppedFrame(context, frame, region, (dx, dy, dw, dh) =>
+          context.drawImage(image, dx, dy, dw, dh)
+        )
       } finally {
         image.close()
       }
