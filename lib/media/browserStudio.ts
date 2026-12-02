@@ -53,9 +53,16 @@ export type BrowserStudioSource =
     }
 
 export type BrowserExportResult = {
+  /** An H.264 MP4, or a Matroska file with H.264 + PCM audio when `audioPending` is set. */
   blob: Blob
   hardwareAccelerated: boolean
   plan: StudioMp4TranscodePlan
+  /**
+   * The browser could not encode the audio (no AAC/Opus encoder, or a speed change that needs a
+   * pitch-preserving time stretch): the PCM audio is trimmed but not sped up, and FFmpeg still has
+   * to encode it and mux the MP4 (see `buildStudioAudioMuxArgs`).
+   */
+  audioPending: boolean
 }
 
 type HardwareAcceleration = 'no-preference' | 'prefer-hardware'
@@ -83,6 +90,10 @@ export class BrowserStudioAbortError extends Error {
 const EXPORT_VIDEO_CODEC: VideoCodec = 'avc'
 // AAC when the browser ships an encoder for it; Opus (royalty-free) in the MP4 otherwise.
 const EXPORT_AUDIO_CODECS: AudioCodec[] = ['aac', 'opus']
+// Lossless hand-off to FFmpeg when the browser has no usable audio encoder; needs no AudioEncoder.
+const PENDING_AUDIO_CODEC: AudioCodec = 'pcm-s16'
+// Share of the progress bar for the browser pass when FFmpeg still muxes the audio afterwards.
+const PENDING_AUDIO_BROWSER_SHARE = 0.9
 // Codecs the royalty-free FFmpeg core can decode (see scripts/ffmpeg-wasm/components.sh).
 const FFMPEG_VIDEO_CODECS = new Set(['vp8', 'vp9'])
 const FFMPEG_AUDIO_CODECS = new Set(['opus', 'vorbis', 'flac', 'mp3', 'ulaw', 'alaw', 'pcm-s16', 'pcm-s16be', 'pcm-s24', 'pcm-s32', 'pcm-f32', 'pcm-u8'])
@@ -469,14 +480,6 @@ export async function exportMp4WithBrowser(
   const mb = await loadMediabunny()
   const plan = buildStudioMp4TranscodePlan(source.metadata, settings)
 
-  if (plan.includeAudio && plan.speed !== 1) {
-    // WebCodecs has no pitch-preserving time stretch (FFmpeg's atempo); let FFmpeg handle it.
-    throw new BrowserStudioUnsupportedError('Audio speed changes require FFmpeg')
-  }
-  if (plan.includeAudio && typeof AudioEncoder !== 'function') {
-    throw new BrowserStudioUnsupportedError('AudioEncoder is not available')
-  }
-
   const quality = buildVideoQuality(mb, plan, source.metadata.fps)
   const encodeCheck = {
     width: plan.geometry.width,
@@ -487,7 +490,8 @@ export async function exportMp4WithBrowser(
     throw new BrowserStudioUnsupportedError('The browser cannot encode H.264 at this size')
   }
   let audioCodec: AudioCodec | null = null
-  if (plan.includeAudio) {
+  // WebCodecs has no pitch-preserving time stretch (FFmpeg's atempo), so sped-up audio goes to FFmpeg.
+  if (plan.includeAudio && plan.speed === 1 && typeof AudioEncoder === 'function') {
     const bitrate = plan.audioBitrateKbps * 1000
     for (const candidate of EXPORT_AUDIO_CODECS) {
       if (await mb.canEncodeAudio(candidate, { bitrate })) {
@@ -495,10 +499,14 @@ export async function exportMp4WithBrowser(
         break
       }
     }
-    if (!audioCodec) {
-      throw new BrowserStudioUnsupportedError('The browser cannot encode AAC or Opus audio')
-    }
   }
+  // Without a browser audio encoder (iOS Safari), the video still uses H.264 here.
+  const audioPending = plan.includeAudio && audioCodec === null
+  if (audioPending) audioCodec = PENDING_AUDIO_CODEC
+  const onProgress =
+    audioPending && options.onProgress
+      ? (progress: number) => options.onProgress?.(progress * PENDING_AUDIO_BROWSER_SHARE)
+      : options.onProgress
 
   const prefersHardware = await mb.canEncodeVideo(EXPORT_VIDEO_CODEC, {
     ...encodeCheck,
@@ -519,10 +527,16 @@ export async function exportMp4WithBrowser(
         plan,
         quality,
         audioCodec,
+        audioPending,
         hardwareAcceleration,
-        options
+        { signal: options.signal, onProgress }
       )
-      return { blob, hardwareAccelerated: hardwareAcceleration === 'prefer-hardware', plan }
+      return {
+        blob,
+        hardwareAccelerated: hardwareAcceleration === 'prefer-hardware',
+        plan,
+        audioPending,
+      }
     } catch (error) {
       if (error instanceof BrowserStudioAbortError) throw error
       if (error instanceof BrowserStudioUnsupportedError && hardwareAcceleration === 'no-preference') {
@@ -553,10 +567,13 @@ async function exportMp4Attempt(
   plan: StudioMp4TranscodePlan,
   quality: Quality,
   audioCodec: AudioCodec | null,
+  audioPending: boolean,
   hardwareAcceleration: HardwareAcceleration,
   options: { onProgress?: (progress: number) => void; signal?: AbortSignal }
 ): Promise<Blob> {
-  const output = createOutput(mb, 'mp4')
+  const output = audioPending
+    ? new mb.Output({ format: new mb.MkvOutputFormat(), target: new mb.BufferTarget() })
+    : createOutput(mb, 'mp4')
 
   if (source.kind === 'image') {
     await encodeImageFrames(mb, source, output, {
@@ -609,7 +626,7 @@ async function exportMp4Attempt(
     signal: options.signal,
     onProgress: options.onProgress,
   })
-  return outputToBlob(output, 'video/mp4')
+  return outputToBlob(output, audioPending ? 'video/x-matroska' : 'video/mp4')
 }
 
 async function runContainerConversion(

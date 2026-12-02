@@ -378,7 +378,7 @@
             "outputSize": "输出文件大小",
             "download": "下载",
             "previewAlt": "已导出媒体预览",
-            "webmFallback": "此浏览器无法编码 MP4 (H.264)，因此已导出免专利费的 WebM (VP9 + Opus)。"
+            "vp9Fallback": "此浏览器无法编码 H.264，因此已使用免专利费的 VP9 视频（音频为 Opus）导出 MP4。部分播放器可能无法播放。"
           }
         }
       },

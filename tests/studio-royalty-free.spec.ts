@@ -137,7 +137,7 @@ test.describe('MP4, GIF Studio royalty-free pipeline', () => {
       'download',
       'h264-aac-edited.mp4'
     )
-    await expect(page.getByTestId('studio-webm-fallback')).toHaveCount(0)
+    await expect(page.getByTestId('studio-vp9-fallback')).toHaveCount(0)
   })
 
   test('loads gifsicle from the site instead of a CDN', async ({ page }) => {
@@ -157,6 +157,59 @@ test.describe('MP4, GIF Studio royalty-free pipeline', () => {
     await expect(page.getByTestId('studio-result')).toBeVisible({ timeout: 150_000 })
     expect(gifsicleRequests).toContain('/vendor/gifsicle/gifsicle.min.js')
     expect(requests.thirdParty).toEqual([])
+  })
+
+  test.describe('without AudioEncoder (iOS Safari)', () => {
+    test.beforeEach(async ({ page }) => {
+      await page.addInitScript(() => {
+        Reflect.deleteProperty(window, 'AudioEncoder')
+      })
+    })
+
+    for (const speed of [1, 2]) {
+      test(`keeps H.264 from the browser and adds Opus audio with FFmpeg at ${speed}x`, async ({ page }) => {
+        test.setTimeout(180_000)
+        await loadH264Source(page)
+        const canEncodeH264 = await page.evaluate(async () => {
+          if (typeof VideoEncoder !== 'function') return false
+          const support = await VideoEncoder.isConfigSupported({ codec: 'avc1.42001f', width: 160, height: 120 })
+          return support.supported === true
+        })
+        test.skip(!canEncodeH264, 'This browser build has no H.264 encoder')
+
+        if (speed !== 1) await page.locator('#studio-speed').fill(`${speed}`)
+        await page.getByText('Advanced settings').click()
+        await expect(page.locator('#studio-include-audio')).toBeChecked()
+        await page.getByTestId('studio-export-button').click()
+
+        const result = page.getByTestId('studio-result')
+        await expect(result).toBeVisible({ timeout: 150_000 })
+        await expect(page.getByTestId('studio-result-engine')).toContainText('WebCodecs')
+        await expect(page.getByTestId('studio-vp9-fallback')).toHaveCount(0)
+        await expect(result.getByRole('link', { name: 'Download' })).toHaveAttribute(
+          'download',
+          'h264-aac-edited.mp4'
+        )
+        const file = await result.locator('video').evaluate(async (video: HTMLVideoElement) => {
+          const blob = await (await fetch(video.src)).blob()
+          const bytes = new Uint8Array(await blob.arrayBuffer())
+          const text = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')
+          return {
+            type: blob.type,
+            h264: text.includes('avc1'),
+            opus: text.includes('Opus'),
+            tracks: text.split('trak').length - 1,
+            duration: await new Promise<number>((resolve) => {
+              if (video.readyState >= 1) resolve(video.duration)
+              else video.addEventListener('loadedmetadata', () => resolve(video.duration), { once: true })
+            }),
+          }
+        })
+        expect(file).toMatchObject({ type: 'video/mp4', h264: true, opus: true, tracks: 2 })
+        expect(file.duration).toBeGreaterThan(2 / speed - 0.3)
+        expect(file.duration).toBeLessThan(2 / speed + 0.3)
+      })
+    }
   })
 
   test.describe('without WebCodecs', () => {
@@ -183,18 +236,18 @@ test.describe('MP4, GIF Studio royalty-free pipeline', () => {
       const result = page.getByTestId('studio-result')
       await expect(result).toBeVisible({ timeout: 150_000 })
       await expect(page.getByTestId('studio-result-engine')).toContainText('FFmpeg (WebAssembly)')
-      await expect(page.getByTestId('studio-webm-fallback')).toBeVisible()
+      await expect(page.getByTestId('studio-vp9-fallback')).toBeVisible()
       await expect(result).toContainText('48 × 32')
       await expect(result.getByRole('link', { name: 'Download' })).toHaveAttribute(
         'download',
-        'frames-edited.webm'
+        'frames-edited.mp4'
       )
       const codec = await result.locator('video').evaluate(async (video: HTMLVideoElement) => {
         const blob = await (await fetch(video.src)).blob()
         const head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer())
-        return { type: blob.type, vp9: Array.from(head, (b) => String.fromCharCode(b)).join('').includes('V_VP9') }
+        return { type: blob.type, vp9: Array.from(head, (b) => String.fromCharCode(b)).join('').includes('vp09') }
       })
-      expect(codec).toEqual({ type: 'video/webm', vp9: true })
+      expect(codec).toEqual({ type: 'video/mp4', vp9: true })
       expect(requests.coreRequests.length).toBeGreaterThan(0)
       expect(requests.thirdParty).toEqual([])
     })

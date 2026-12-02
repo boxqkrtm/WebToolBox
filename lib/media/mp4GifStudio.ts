@@ -355,9 +355,8 @@ export function buildStudioExportPlan(
       break;
     case "mp4":
     default:
-      // The royalty-free core has no H.264 encoder, so its MP4 fallback is WebM.
-      args = buildWebmExportArgs(metadata, transform, input, output);
-      extension = "webm";
+      // The royalty-free core has no H.264 encoder, so its MP4 holds VP9 (+ Opus) instead.
+      args = buildVp9Mp4ExportArgs(metadata, transform, input, output);
       break;
   }
 
@@ -536,8 +535,34 @@ function estimateGifPeakMemoryBytes(
   return Math.ceil(baseBytes + decoderBytes + filterBytes + outputBytes * outputCopies);
 }
 
-/** Royalty-free fallback for MP4: VP9 + Opus in WebM, used by the in-browser FFmpeg core. */
-function buildWebmExportArgs(
+/**
+ * Finishes a browser H.264 export whose audio the browser could not encode: copies the H.264 video,
+ * applies the speed change to the trimmed PCM audio and encodes it as Opus in the final MP4.
+ */
+export function buildStudioAudioMuxArgs(
+  plan: Pick<StudioMp4TranscodePlan, "speed" | "audioBitrateKbps">,
+  input: string,
+  output: string
+): string[] {
+  const args = ["-y", "-i", input, "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy"];
+  if (plan.speed !== 1) args.push("-af", buildAtempoFilter(plan.speed));
+  args.push(
+    "-c:a",
+    "libopus",
+    "-b:a",
+    `${plan.audioBitrateKbps}k`,
+    "-shortest",
+    "-movflags",
+    "+faststart",
+    "-f",
+    "mp4",
+    output
+  );
+  return args;
+}
+
+/** Royalty-free fallback for MP4: VP9 + Opus in an MP4 container, used by the in-browser FFmpeg core. */
+function buildVp9Mp4ExportArgs(
   metadata: StudioMediaMetadata,
   transform: StudioTransform,
   input: string,
@@ -573,7 +598,7 @@ function buildWebmExportArgs(
     videoLabel,
     "-c:v",
     "libvpx-vp9",
-    // The fastest libvpx mode; WebM is only the fallback when the browser cannot encode MP4.
+    // The fastest libvpx mode; VP9 is only the fallback when the browser cannot encode H.264.
     "-deadline",
     "realtime",
     "-cpu-used",
@@ -609,7 +634,7 @@ function buildWebmExportArgs(
     args.push("-an");
   }
 
-  args.push("-f", "webm", output);
+  args.push("-movflags", "+faststart", "-f", "mp4", output);
   return args;
 }
 

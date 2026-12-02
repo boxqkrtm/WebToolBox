@@ -513,7 +513,7 @@
             "outputSize": "Output size",
             "download": "Download",
             "previewAlt": "Exported media preview",
-            "webmFallback": "This browser could not encode MP4 (H.264), so a royalty-free WebM (VP9 + Opus) was exported instead."
+            "vp9Fallback": "This browser could not encode H.264, so the MP4 was exported with royalty-free VP9 video (and Opus audio). Some players, such as older iPhone apps, may not play it."
           }
         }
       },

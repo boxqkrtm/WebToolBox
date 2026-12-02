@@ -69,6 +69,7 @@ import {
   MAX_ESTIMATED_MEMORY_BYTES,
   MAX_SOURCE_BYTES,
   buildStudioPreviewCommand,
+  buildStudioAudioMuxArgs,
   buildStudioExportPlan,
   buildStudioProbeCommand,
   estimateMp4Bytes,
@@ -139,8 +140,8 @@ type ResultState = {
   effectiveDuration: number
   engine: ExportEngine
   fileName: string
-  /** MP4 requested, but the browser could not encode H.264, so the royalty-free WebM was made. */
-  webmFallback: boolean
+  /** The browser could not encode H.264, so the MP4 holds royalty-free VP9 + Opus. */
+  vp9Fallback: boolean
   size: number
   settings: StudioSettings
 }
@@ -1010,6 +1011,7 @@ export default function Mp4GifStudioPage() {
 
     const snapshot = settings
     const outputName = `studio-output-${++exportIdRef.current}.${format}`
+    const muxInputName = `studio-mux-${exportIdRef.current}.mkv`
     // Cancelling stops this export only; replacing the source still aborts it through jobAbortRef.
     const abortController = new AbortController()
     const sourceSignal = jobAbortRef.current?.signal
@@ -1046,13 +1048,55 @@ export default function Mp4GifStudioPage() {
               signal,
               onProgress: (value) => setProgress(clamp(Math.floor(value * 100), 0, 99)),
             })
-            outputBlob = exported.blob
+            let exportedBlob = exported.blob
+            if (exported.audioPending) {
+              // The browser encoded the H.264 video but not the audio; FFmpeg adds it as Opus.
+              exportUsesFfmpegRef.current = true
+              const activeFfmpeg = await ensureFfmpeg()
+              if (signal.aborted) throw new BrowserStudioAbortError()
+              ffmpeg = activeFfmpeg
+              setPhase('exporting')
+              tempFiles = [muxInputName]
+              const muxDuration = exported.plan.effectiveDuration
+              progressLogHandler = ({ message }) => {
+                const match = message.trim().match(/^out_time_us=(\d+)$/)
+                if (!match) return
+                const fraction = clamp(Number(match[1]) / 1_000_000 / muxDuration, 0, 1)
+                setProgress((value) => Math.max(value, clamp(Math.floor(90 + fraction * 9), 0, 99)))
+              }
+              activeFfmpeg.on('log', progressLogHandler)
+              await activeFfmpeg.writeFile(
+                muxInputName,
+                new Uint8Array(await exportedBlob.arrayBuffer())
+              )
+              await safeDelete(activeFfmpeg, outputName)
+              const exitCode = await activeFfmpeg.exec([
+                '-progress',
+                'pipe:1',
+                '-stats_period',
+                '0.5',
+                ...buildStudioAudioMuxArgs(exported.plan, muxInputName, outputName),
+              ])
+              if (exitCode !== 0) {
+                throw new Error(`FFmpeg audio mux exited with code ${exitCode}`)
+              }
+              const muxed = await activeFfmpeg.readFile(outputName)
+              if (typeof muxed === 'string' || muxed.byteLength === 0) {
+                throw new Error('FFmpeg returned an empty output')
+              }
+              exportedBlob = new Blob([muxed], { type: 'video/mp4' })
+            }
+            outputBlob = exportedBlob
             engine = exported.hardwareAccelerated ? 'browserHardware' : 'browser'
             geometry = exported.plan.geometry
             effectiveDuration = exported.plan.effectiveDuration
           }
         } catch (error) {
-          if (error instanceof BrowserStudioAbortError) throw error
+          if (error instanceof BrowserStudioAbortError || signal.aborted) {
+            throw new BrowserStudioAbortError()
+          }
+          if (ffmpeg && progressLogHandler) ffmpeg.off('log', progressLogHandler)
+          progressLogHandler = null
           console.warn('Browser export failed; falling back to FFmpeg.', error)
           setProgress(0)
         }
@@ -1157,7 +1201,7 @@ export default function Mp4GifStudioPage() {
         effectiveDuration,
         engine,
         fileName,
-        webmFallback: format === 'mp4' && extension === 'webm',
+        vp9Fallback: format === 'mp4' && engine === 'ffmpeg',
         size: outputBlob.size,
         settings: snapshot,
       })
@@ -1194,6 +1238,7 @@ export default function Mp4GifStudioPage() {
     }
   }, [
     autoDownload,
+    ensureFfmpeg,
     estimatedMemoryBytes,
     exceedsMemoryLimit,
     format,
@@ -2162,9 +2207,9 @@ export default function Mp4GifStudioPage() {
                 {formatStudioTime(result.effectiveDuration)} ·{' '}
                 {formatStudioBytes(result.size)}
               </CardDescription>
-              {result.webmFallback && (
-                <p className="text-sm text-muted-foreground" data-testid="studio-webm-fallback">
-                  {t('common.tools.mp4GifStudio.page.result.webmFallback')}
+              {result.vp9Fallback && (
+                <p className="text-sm text-muted-foreground" data-testid="studio-vp9-fallback">
+                  {t('common.tools.mp4GifStudio.page.result.vp9Fallback')}
                 </p>
               )}
             </CardHeader>
